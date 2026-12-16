@@ -1,12 +1,28 @@
 // One renderer for both the on-screen preview and the printed 4x6 sheet (300 dpi).
 import logo from './logo.png';
 
-export const LAYOUTS = {
-  1: { w: 1800, h: 1200, slots: [[210, 48, 1380, 920]], brand: [210, 980, 1380, 130] },
-  2: { w: 1200, h: 1800, slots: [[60, 48, 1080, 720], [60, 792, 1080, 720]], brand: [90, 1536, 1020, 174] },
-  3: { w: 1800, h: 1200, slots: [[80, 48, 804, 536], [916, 48, 804, 536], [80, 616, 804, 536]], tile: [916, 616, 804, 536] },
-  4: { w: 1800, h: 1200, slots: [[48, 100, 732, 488], [804, 100, 732, 488], [48, 612, 732, 488], [804, 612, 732, 488]], brand: [1560, 100, 150, 1000] },
-};
+// Paper sizes in pixels at 300 dpi: [short side, long side].
+export const SIZES = { '5x7': [1500, 2100], '4x6': [1200, 1800] };
+
+// 1 = one picture (landscape). 3 = three stacked. 6 = the same three twice, to cut down the middle.
+// Each slot is [x, y, width, height, photo number]; margins survive borderless trimming.
+export function layoutFor(layout, size = '5x7') {
+  const [short, long] = SIZES[size] ?? SIZES['5x7'];
+  if (layout === 1) {
+    const w = long, h = short, m = 56, brand = 170;
+    return { w, h, slots: [[m, m, w - 2 * m, h - 3 * m - brand, 0]], brands: [[m, h - m - brand, w - 2 * m, brand]] };
+  }
+  const w = short, h = long, cols = layout === 6 ? 2 : 1, col = w / cols, m = layout === 6 ? 44 : 56, gap = 26, brand = 160;
+  const sh = Math.floor((h - 2 * m - 3 * gap - brand) / 3);
+  const sw = Math.min(Math.floor(col - 2 * m), Math.round(sh * 1.9)); // wider than this cuts off heads
+  const slots = [], brands = [];
+  for (let c = 0; c < cols; c++) {
+    const x = Math.round(c * col + (col - sw) / 2);
+    for (let row = 0; row < 3; row++) slots.push([x, m + row * (sh + gap), sw, sh, row]);
+    brands.push([x, h - m - brand, sw, brand]);
+  }
+  return { w, h, slots, brands, cut: cols === 2 ? col : null };
+}
 
 const images = new Map();
 export function loadImage(src) {
@@ -34,63 +50,62 @@ function contain(ctx, { c, box }, x, y, w, h) {
   ctx.drawImage(c, ...box, x + (w - box[2] * k) / 2, y + (h - box[3] * k) / 2, box[2] * k, box[3] * k);
 }
 
-// photos[i] is the picture shown in print position i, or null for an empty slot.
-export async function drawSheet(canvas, layout, photos, footer) {
-  const L = LAYOUTS[layout];
+// photos[i] is the picture with number i, or null for an empty slot.
+export async function drawSheet(canvas, layout, photos, footer, { size, mono } = {}) {
+  const L = layoutFor(layout, size);
   const images = await Promise.all(photos.map((p) => (p ? loadImage(p) : null)));
-  const dark = L.tile ? await tintedLogo('#F6EDE3') : null;
   const burg = await tintedLogo('#4F010E');
   canvas.width = L.w; canvas.height = L.h;
   const x = canvas.getContext('2d');
   x.fillStyle = '#F6EDE3'; x.fillRect(0, 0, L.w, L.h);
-  L.slots.forEach(([sx, sy, sw, sh], i) => {
-    const img = images[i];
+  for (const [sx, sy, sw, sh, n] of L.slots) {
+    const img = images[n];
     if (!img) {
       x.fillStyle = '#E9D5BD'; x.fillRect(sx, sy, sw, sh);
       x.fillStyle = '#7A1226'; x.font = `800 ${sh / 3}px Figtree`; x.textAlign = 'center'; x.textBaseline = 'middle';
-      x.fillText(String(i + 1), sx + sw / 2, sy + sh / 2);
-      return;
+      x.fillText(String(n + 1), sx + sw / 2, sy + sh / 2);
+      continue;
     }
     const k = Math.max(sw / img.width, sh / img.height);
     x.drawImage(img, (img.width - sw / k) / 2, (img.height - sh / k) / 2, sw / k, sh / k, sx, sy, sw, sh);
-  });
+  }
   const date = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-  x.fillStyle = '#4F010E'; x.textAlign = 'center'; x.textBaseline = 'middle';
-  if (L.tile) {
-    const [tx, ty, tw, th] = L.tile;
-    x.fillStyle = '#4F010E'; x.fillRect(tx, ty, tw, th);
-    contain(x, dark, tx + 120, ty + 70, tw - 240, th - 190);
-    x.fillStyle = '#F6EDE3'; x.font = '600 36px Figtree'; x.fillText(`${footer} · ${date}`, tx + tw / 2, ty + th - 60);
-  } else {
-    const [bx, by, bw, bh] = L.brand;
-    if (layout === 4) {
-      contain(x, burg, bx, by, bw, 260);
-      x.save(); x.translate(bx + bw / 2, by + 660); x.rotate(-Math.PI / 2); x.font = '600 44px Figtree'; x.fillText(`${footer} · ${date}`, 0, 0); x.restore();
-    } else {
-      // Logo and text side by side, so the logo gets the full height of the footer.
-      const text = `${footer} · ${date}`;
-      x.font = '600 40px Figtree';
-      const logoW = bh * (burg.box[2] / burg.box[3]), left = bx + (bw - logoW - 32 - x.measureText(text).width) / 2;
-      contain(x, burg, left, by, logoW, bh);
-      x.textAlign = 'left'; x.fillText(text, left + logoW + 32, by + bh / 2);
-    }
+  const text = `${footer} · ${date}`;
+  x.textBaseline = 'middle';
+  for (const [bx, by, bw, bh] of L.brands) {
+    // Logo and text side by side, shrunk together if the column is narrow.
+    x.font = '600 36px Figtree';
+    const logoW = bh * (burg.box[2] / burg.box[3]), gap = 24;
+    const textW = Math.min(x.measureText(text).width, bw - logoW - gap);
+    const left = bx + (bw - logoW - gap - textW) / 2;
+    contain(x, burg, left, by, logoW, bh);
+    x.fillStyle = '#4F010E'; x.textAlign = 'left'; x.fillText(text, left + logoW + gap, by + bh / 2, textW);
+  }
+  if (L.cut) {
+    x.strokeStyle = '#C9B29A'; x.lineWidth = 2; x.setLineDash([14, 14]);
+    x.beginPath(); x.moveTo(L.cut, 0); x.lineTo(L.cut, L.h); x.stroke(); x.setLineDash([]);
+  }
+  if (mono) { // black and white: drop all colour from the finished sheet
+    x.globalCompositeOperation = 'saturation'; x.fillStyle = '#000'; x.fillRect(0, 0, L.w, L.h);
+    x.globalCompositeOperation = 'source-over';
   }
 }
 
 export const clearImages = () => images.clear();
 
 // Ruler sheet for the first print: shows how much the printer trims off each edge.
-export function drawTestSheet() {
-  const c = document.createElement('canvas'); c.width = 1800; c.height = 1200;
+export function drawTestSheet(size) {
+  const [short, long] = SIZES[size] ?? SIZES['5x7'];
+  const c = document.createElement('canvas'); c.width = long; c.height = short;
   const x = c.getContext('2d');
-  x.fillStyle = '#fff'; x.fillRect(0, 0, 1800, 1200);
+  x.fillStyle = '#fff'; x.fillRect(0, 0, long, short);
   x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = '32px Figtree';
   [0, 30, 60, 90, 120].forEach((m, i) => {
     x.strokeStyle = ['#000', '#b3261e', '#8a4b00', '#1f5c38', '#4F010E'][i]; x.fillStyle = x.strokeStyle; x.lineWidth = 4;
-    x.strokeRect(m + 2, m + 2, 1796 - 2 * m, 1196 - 2 * m);
-    x.fillText(`${m} px`, 300 + i * 300, m + 20);
+    x.strokeRect(m + 2, m + 2, long - 4 - 2 * m, short - 4 - 2 * m);
+    x.fillText(`${m} px`, 250 + i * 280, m + 20);
   });
-  x.fillStyle = '#4F010E'; x.font = '800 90px Figtree'; x.fillText('Replay test print', 900, 600);
+  x.fillStyle = '#4F010E'; x.font = '800 90px Figtree'; x.fillText(`Replay test print ${size ?? '5x7'}`, long / 2, short / 2);
   return c;
 }
 

@@ -55,6 +55,9 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
   // batch=1 marks codes made as a list in one go.
   if (!all('PRAGMA table_info(codes)').some((c) => c.name === 'batch')) db.exec('ALTER TABLE codes ADD COLUMN batch INT DEFAULT 0');
 
+  // The 2 and 4 photo layouts are gone; a visit saved with one starts over.
+  db.exec('UPDATE sessions SET layout=NULL, slot_order=NULL, round=round+1 WHERE layout IN (2,4)');
+
   let firstPin = null;
   if (!setting('pin')) { firstPin = String(randomInt(0, 1_000_000)).padStart(6, '0'); setPin(firstPin); }
   const checkPin = (pin) => {
@@ -77,7 +80,7 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
     const problem = jobs()[0]?.error ?? (paper() <= 0 ? 'Paper is finished'
       : printerMode() === 'windows' && !printerName() ? 'No printer chosen yet (staff menu)' : null);
     const down = cameraMode() === 'digicam' ? !nikonConnected : sim.camera === 'down';
-    return { camera: down ? 'down' : 'ok', cameraMode: cameraMode(), printer: problem ? 'blocked' : 'ok', problem, paper: paper(), footer: setting('footer', 'Replay') };
+    return { camera: down ? 'down' : 'ok', cameraMode: cameraMode(), printer: problem ? 'blocked' : 'ok', problem, paper: paper(), footer: setting('footer', 'Replay'), sheetSize: sheetSize() };
   }
 
   let wrong = 0, lockedUntil = 0;
@@ -108,11 +111,15 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
     return { s, c };
   }
 
+  // 6 prints three pictures twice, so only three are taken.
+  const shots = (layout) => (layout === 6 ? 3 : layout ?? 0);
+  const sheetSize = () => setting('sheet_size', '5x7');
+
   function view(id) {
     const { s, c } = session(id);
     const rows = all('SELECT * FROM shots WHERE session_id=? AND round=? ORDER BY id', s.id, s.round);
     const slots = [];
-    for (let i = 0; i < (s.layout ?? 0); i++) {
+    for (let i = 0; i < shots(s.layout); i++) {
       const mine = rows.filter((r) => r.slot === i);
       const chosen = mine.find((r) => r.chosen), old = mine.find((r) => !r.chosen);
       slots.push(chosen ? { index: i, url: `/api/photos/${chosen.file}`, retaken: mine.length > 1, oldUrl: old ? `/api/photos/${old.file}` : null } : null);
@@ -130,14 +137,14 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
   function update(id, { layout, countdown, order }) {
     const { s } = session(id);
     if (layout !== undefined) {
-      if (![1, 2, 3, 4].includes(layout)) throw new BoothError('bad layout');
+      if (![1, 3, 6].includes(layout)) throw new BoothError('bad layout');
       const started = get('SELECT COUNT(*) n FROM shots WHERE session_id=? AND round=?', s.id, s.round).n > 0;
       if (started && layout !== s.layout) throw new BoothError('layout is locked');
       run('UPDATE sessions SET layout=?, slot_order=NULL WHERE id=?', layout, s.id);
     }
     if (countdown !== undefined) run('UPDATE sessions SET countdown=? WHERE id=?', Math.min(59, Math.max(1, Math.round(countdown))), s.id);
     if (order !== undefined) {
-      const n = session(id).s.layout;
+      const n = shots(session(id).s.layout);
       if (!Array.isArray(order) || order.length !== n || [...order].sort().join() !== [...Array(n).keys()].join()) throw new BoothError('bad order');
       run('UPDATE sessions SET slot_order=? WHERE id=?', JSON.stringify(order), s.id);
     }
@@ -146,7 +153,7 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
 
   async function capture(id, slot, jpeg) {
     const { s } = session(id);
-    if (!(slot >= 0 && slot < s.layout)) throw new BoothError('bad slot');
+    if (!(slot >= 0 && slot < shots(s.layout))) throw new BoothError('bad slot');
     const before = all('SELECT * FROM shots WHERE session_id=? AND round=? AND slot=?', s.id, s.round, slot);
     if (before.length && (before.length > 1 || s.retakes >= 2)) throw new BoothError('no retakes left', 403);
     if (cameraMode() === 'digicam') {
@@ -192,7 +199,7 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
     const job = get('SELECT * FROM jobs WHERE id=?', jobId);
     if (printerMode() === 'windows') {
       run("UPDATE jobs SET status='sent', error=NULL WHERE id=?", jobId);
-      printer.print(join(outbox, job.file), printerName(), `booth-${job.key}`).then(() => finish(jobId), (e) => { console.error('Print failed:', e.message); finish(jobId, e.message); });
+      printer.print(join(outbox, job.file), printerName(), `booth-${job.key}`, sheetSize()).then(() => finish(jobId), (e) => { console.error('Print failed:', e.message); finish(jobId, e.message); });
       return;
     }
     const fail = { offline: 'Printer is off or not on Wi-Fi', nopaper: 'Printer is out of paper' }[sim.printer] ?? (paper() <= 0 ? 'Paper is finished' : null);
@@ -273,7 +280,8 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
     printers: await printer.list().catch(() => []),
     swipeLock: await swipeLock.isOn(),
   });
-  async function configure({ cameraMode: c, printerMode: p, printerName: n, digicamExe }) {
+  async function configure({ cameraMode: c, printerMode: p, printerName: n, digicamExe, sheetSize: size }) {
+    if (['5x7', '4x6'].includes(size)) setSetting('sheet_size', size);
     if (['sim', 'digicam'].includes(c)) setSetting('camera_mode', c);
     if (['sim', 'windows'].includes(p)) setSetting('printer_mode', p);
     if (n !== undefined) setSetting('printer_name', String(n));
@@ -288,7 +296,7 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
     writeFileSync(file, jpeg);
     if (printerMode() !== 'windows') return { message: `Simulated. Saved to ${file}` };
     if (!printerName()) throw new BoothError('Choose a printer first');
-    try { await printer.print(file, printerName(), 'booth-test'); } catch (e) { throw new BoothError(e.message, 502); }
+    try { await printer.print(file, printerName(), 'booth-test', sheetSize()); } catch (e) { throw new BoothError(e.message, 502); }
     return { message: 'Test print sent. Check that nothing important is cut off.' };
   }
   async function preview() { return cameraMode() === 'digicam' ? nikon.preview() : null; }

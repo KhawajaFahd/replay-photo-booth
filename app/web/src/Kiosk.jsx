@@ -1,8 +1,8 @@
-import { ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, BellRing, Camera, CameraOff, Check, ChevronDown, ChevronUp, CircleAlert, CircleCheck, Delete, Hand, Images, LoaderCircle, LogOut, Minus, Plus, Printer, RotateCcw, Ticket, Timer, TriangleAlert, Undo2, X } from 'lucide-react';
+import { ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, BellRing, Camera, CameraOff, Check, ChevronDown, Contrast, ChevronUp, CircleAlert, CircleCheck, Delete, Hand, Images, LoaderCircle, LogOut, Minus, Plus, Printer, RotateCcw, Ticket, Timer, TriangleAlert, Undo2, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api.js';
 import logo from './logo.png';
-import { clearImages, drawSheet, toJpeg } from './sheet.js';
+import { clearImages, drawSheet, layoutFor, toJpeg } from './sheet.js';
 import Staff from './Staff.jsx';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -22,20 +22,20 @@ const Btn = ({ icon: Icon, children, kind = 'primary', ...p }) => (
 );
 const Back = ({ onClick }) => <button className="btn ghost back" onClick={onClick}><ArrowLeft size={32} /><span>Back</span></button>;
 
-function Sheet({ layout, photos, footer, className = '', onPick, picked, canvasRef }) {
+const NAMES = { 1: '1 photo', 3: '3 photos', 6: '6 photos (3 twice)' };
+
+function Sheet({ layout, photos, footer, size, mono, className = '', onPick, picked, canvasRef }) {
   const own = useRef(null);
   const ref = canvasRef ?? own;
-  const key = JSON.stringify([layout, photos, footer]);
-  useEffect(() => { drawSheet(ref.current, layout, photos, footer); }, [key]); // eslint-disable-line
-  const L = { 1: [1800, 1200, [[210, 48, 1380, 920]]], 2: [1200, 1800, [[60, 48, 1080, 720], [60, 792, 1080, 720]]],
-    3: [1800, 1200, [[80, 48, 804, 536], [916, 48, 804, 536], [80, 616, 804, 536]]],
-    4: [1800, 1200, [[48, 100, 732, 488], [804, 100, 732, 488], [48, 612, 732, 488], [804, 612, 732, 488]]] }[layout];
+  const key = JSON.stringify([layout, photos, footer, size, mono]);
+  useEffect(() => { drawSheet(ref.current, layout, photos, footer, { size, mono }); }, [key]); // eslint-disable-line
+  const L = layoutFor(layout, size);
   return (
-    <div className={`sheet ${className}`} style={{ aspectRatio: `${L[0]} / ${L[1]}` }}>
+    <div className={`sheet ${L.w > L.h ? 'wide' : 'tall'} ${className}`} style={{ aspectRatio: `${L.w} / ${L.h}` }}>
       <canvas ref={ref} />
-      {onPick && L[2].map(([x, y, w, h], i) => (
-        <button key={i} aria-label={`Photo ${i + 1}`} className={`hit ${picked === i ? 'picked' : ''}`} onClick={() => onPick(i)}
-          style={{ left: `${(x / L[0]) * 100}%`, top: `${(y / L[1]) * 100}%`, width: `${(w / L[0]) * 100}%`, height: `${(h / L[1]) * 100}%` }} />
+      {onPick && L.slots.map(([x, y, w, h, n], i) => (
+        <button key={i} aria-label={`Photo ${n + 1}`} className={`hit ${picked === n ? 'picked' : ''}`} onClick={() => onPick(n)}
+          style={{ left: `${(x / L.w) * 100}%`, top: `${(y / L.h) * 100}%`, width: `${(w / L.w) * 100}%`, height: `${(h / L.h) * 100}%` }} />
       ))}
     </div>
   );
@@ -111,10 +111,19 @@ function NikonPreview({ onFrame }) {
   );
 }
 
+// Largest box of the printed photo's shape inside the 1080x720 preview area.
+function previewBox(layout, size) {
+  const [, , w, h] = layoutFor(layout, size).slots[0];
+  const k = Math.min(1080 / w, 720 / h);
+  return { width: w * k, height: h * k, left: 40 + (1080 - w * k) / 2, top: 144 + (720 - h * k) / 2 };
+}
+
 export default function Kiosk() {
   const [screen, setScreen] = useState('welcome');
   const [s, setS] = useState(null);
   const [footer, setFooter] = useState('Replay');
+  const [size, setSize] = useState('5x7');
+  const [mono, setMono] = useState(false);
   const [layout, setLayout] = useState(null);
   const [seconds, setSeconds] = useState(10);
   const [count, setCount] = useState(null);
@@ -135,13 +144,13 @@ export default function Kiosk() {
   const sheet = useRef(null);
   const video = useRef(null);
 
-  const home = useCallback(() => { run.current++; clearImages(); setS(null); setScreen('welcome'); setPicked(null); setConfirm(null); setStill(false); setProblem(null); }, []);
+  const home = useCallback(() => { run.current++; clearImages(); setS(null); setScreen('welcome'); setPicked(null); setConfirm(null); setStill(false); setProblem(null); setMono(false); }, []);
 
   useEffect(() => {
     const fit = () => setScale(Math.min(innerWidth / 1440, innerHeight / 960));
     fit(); addEventListener('resize', fit); return () => removeEventListener('resize', fit);
   }, []);
-  useEffect(() => { api('kiosk/health').then((h) => { setFooter(h.footer); setMode(h.cameraMode); }).catch(() => {}); }, [screen, staff]);
+  useEffect(() => { api('kiosk/health').then((h) => { setFooter(h.footer); setMode(h.cameraMode); setSize(h.sheetSize); }).catch(() => {}); }, [screen, staff]);
 
   // Simulated camera: the webcam. The Nikon adapter replaces this preview and capture.
   const needCamera = screen === 'ready' || screen === 'shoot';
@@ -233,7 +242,7 @@ export default function Kiosk() {
     await wait(700); // let the preview start
     let session = s;
     try {
-      const todo = retakeSlot !== undefined ? [retakeSlot] : Array.from({ length: s.layout }, (_, i) => i).filter((i) => !s.slots[i]);
+      const todo = retakeSlot !== undefined ? [retakeSlot] : s.slots.map((_, i) => i).filter((i) => !s.slots[i]);
       for (const [n, slot] of todo.entries()) {
         session = await takeOne(session, slot, n === 0 ? Math.max(5, seconds) : seconds, mine);
         if (!session) return;
@@ -248,7 +257,7 @@ export default function Kiosk() {
   async function print(n) {
     setScreen('printing');
     try {
-      await drawSheet(sheet.current, s.layout, printPhotos, footer);
+      await drawSheet(sheet.current, s.layout, printPhotos, footer, { size, mono });
       const jpeg = await toJpeg(sheet.current);
       let next = s;
       for (let i = 0; i < n; i++) next = await api(`kiosk/session/${s.id}/print?key=${crypto.randomUUID()}`, jpeg);
@@ -287,10 +296,10 @@ export default function Kiosk() {
             <Back onClick={home} />
             <header><h1>Pick your print</h1><p>You have {s.printsLeft} {s.printsLeft === 1 ? 'print' : 'prints'}</p></header>
             <div className="cards">
-              {[1, 2, 3, 4].map((n) => (
+              {[1, 3, 6].map((n) => (
                 <button key={n} className={`card ${layout === n ? 'on' : ''}`} onClick={() => setLayout(n)}>
-                  <Sheet layout={n} photos={Array(n).fill(null)} footer={footer} />
-                  <b>{n} {n === 1 ? 'photo' : 'photos'}</b>
+                  <Sheet layout={n} photos={[]} footer={footer} size={size} />
+                  <b>{NAMES[n]}</b>
                   {layout === n && <Check size={40} />}
                 </button>
               ))}
@@ -315,7 +324,7 @@ export default function Kiosk() {
           <div className="screen camera">
             {screen === 'ready' ? <Back onClick={() => setScreen(s.slots.some(Boolean) ? 'ready' : 'timer')} />
               : <button className="btn ghost back" onClick={() => setConfirm('stop')}><X size={32} /><span>Stop</span></button>}
-            <div className="preview">
+            <div className="preview" style={previewBox(s.layout, size)}>
               {mode === 'sim' ? <video ref={video} autoPlay playsInline muted /> : <NikonPreview onFrame={() => setLiveReady(true)} />}
               {shot.frozen && screen === 'shoot' && <img src={shot.frozen} alt="" />}
               {screen === 'shoot' && count !== null && <div className="count">{count}</div>}
@@ -324,13 +333,13 @@ export default function Kiosk() {
               {screen === 'ready' ? (
                 <>
                   <h1>Get in the frame</h1>
-                  <p>{s.layout} {s.layout === 1 ? 'photo' : 'photos'}, {seconds} seconds each</p>
+                  <p>{s.slots.length} {s.slots.length === 1 ? 'photo' : 'photos'}, {seconds} seconds each</p>
                   {seconds < 5 && <p>First photo gives you 5 seconds</p>}
                   <Btn icon={Camera} disabled={mode === 'sim' ? !stream : !liveReady} onClick={() => shootAll()}>Start</Btn>
                 </>
               ) : (
                 <>
-                  <h2>{shot.n} of {s.layout}</h2>
+                  <h2>{shot.n} of {s.slots.length}</h2>
                   <h1>{shot.message || (count !== null && count <= 3 ? 'Look at the camera' : 'Get ready')}</h1>
                   <ArrowUp size={120} className="latte" />
                 </>
@@ -342,18 +351,21 @@ export default function Kiosk() {
         {screen === 'arrange' && s?.layout && (
           <div className="screen">
             <header>
-              <h1>{picked === null ? 'Tap a photo to retake or move it' : s.layout > 1 ? 'Now tap another to swap' : 'Retake this photo?'}</h1>
+              <h1>{picked === null ? 'Tap a photo to retake or move it' : s.slots.length > 1 ? 'Now tap another to swap' : 'Retake this photo?'}</h1>
               <p>{s.printsLeft} {s.printsLeft === 1 ? 'print' : 'prints'} left on your code</p>
             </header>
-            <div className="arrange"><Sheet layout={s.layout} photos={printPhotos} footer={footer} onPick={tap} picked={picked} /></div>
+            <div className="arrange"><Sheet layout={s.layout} photos={printPhotos} footer={footer} size={size} mono={mono} onPick={tap} picked={picked} /></div>
             <div className="actions">
+              {!pickedSlot && (
+                <Btn kind="secondary" icon={Contrast} onClick={() => setMono(!mono)}>{mono ? 'Colour' : 'Black & white'}</Btn>
+              )}
               {pickedSlot && (
                 <>
                   <Btn kind="secondary" icon={RotateCcw} disabled={pickedSlot.retaken || !s.retakesLeft} onClick={() => shootAll(s.order[picked])}>
                     {pickedSlot.retaken ? 'Retaken' : `Retake (${s.retakesLeft} left)`}
                   </Btn>
                   {pickedSlot.oldUrl && <Btn kind="secondary" icon={Undo2} onClick={() => act('/useOld', { slot: s.order[picked] }).then(() => setPicked(null)).catch(fail)}>Use old one</Btn>}
-                  {s.layout > 1 && <span className="hint"><ArrowLeftRight size={28} />Tap another to swap</span>}
+                  {s.slots.length > 1 && <span className="hint"><ArrowLeftRight size={28} />Tap another to swap</span>}
                 </>
               )}
             </div>
@@ -366,7 +378,7 @@ export default function Kiosk() {
         {screen === 'copies' && s && (
           <div className="screen split">
             <Back onClick={() => setScreen('arrange')} />
-            <Sheet layout={s.layout} photos={printPhotos} footer={footer} className="copies" />
+            <Sheet layout={s.layout} photos={printPhotos} footer={footer} size={size} mono={mono} className="copies" />
             <div className="col">
               <h1>How many copies?</h1>
               <p>{s.printsLeft} left on your code</p>

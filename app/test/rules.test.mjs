@@ -15,7 +15,7 @@ function make() {
 async function shoot(booth, code, layout = 1) {
   const s = booth.enter(code);
   booth.update(s.id, { layout });
-  for (let i = 0; i < layout; i++) await booth.capture(s.id, i, jpg);
+  for (let i = 0; i < (layout === 6 ? 3 : layout); i++) await booth.capture(s.id, i, jpg);
   return s.id;
 }
 const reason = (r) => (e) => e.reason === r;
@@ -74,13 +74,13 @@ test('camera hang times out without using anything, then resumes', async () => {
   const { booth } = make();
   const c = booth.newCode({ prints: 1 });
   const s = booth.enter(c.code);
-  booth.update(s.id, { layout: 2 });
+  booth.update(s.id, { layout: 3 });
   await booth.capture(s.id, 0, jpg);
   booth.simulate({ camera: 'hang' });
   await assert.rejects(booth.capture(s.id, 1, jpg), reason('timeout'));
   booth.simulate({ camera: 'ok' });
   assert.equal(booth.enter(c.code).resume, 'ready');
-  assert.throws(() => booth.update(s.id, { layout: 4 }), reason('layout is locked'));
+  assert.throws(() => booth.update(s.id, { layout: 6 }), reason('layout is locked'));
 });
 
 test('cancelled code stops an open session; add print reopens an expired one', () => {
@@ -112,4 +112,14 @@ test('listed codes last one week from when they are made', () => {
   clock.t += 8 * 24 * 60 * MIN;
   assert.equal(booth.adminState().unsold.length, 0);
   assert.throws(() => booth.enter(fresh.code), reason('expired'));
+});
+
+test('six photos takes three pictures; 2 and 4 are gone', async () => {
+  const { booth } = make();
+  const id = await shoot(booth, booth.newCode({ prints: 1 }).code, 6);
+  assert.equal(booth.view(id).slots.length, 3);
+  assert.equal(booth.view(id).resume, 'arrange');
+  await assert.rejects(booth.capture(id, 3, jpg), reason('bad slot'));
+  const other = booth.enter(booth.newCode({ prints: 1 }).code);
+  for (const layout of [2, 4]) assert.throws(() => booth.update(other.id, { layout }), reason('bad layout'));
 });

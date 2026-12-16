@@ -1,10 +1,12 @@
-# Prints one 4x6 sheet with the printer's saved default settings, then watches the Windows queue.
+# Prints one sheet with the printer's saved settings on the chosen paper size, then watches the Windows queue.
 # Exit 0 = the job left the queue without an error. Exit 1 = the last line says what went wrong.
 param(
   [Parameter(Mandatory = $true)][string]$Image,
   [Parameter(Mandatory = $true)][string]$Printer,
   [Parameter(Mandatory = $true)][string]$JobName,
-  [int]$TimeoutSec = 180
+  [int]$TimeoutSec = 180,
+  [int]$PaperWidth = 0,
+  [int]$PaperHeight = 0
 )
 $ErrorActionPreference = 'Stop'
 function Fail($message) { Write-Output $message; exit 1 }
@@ -23,6 +25,12 @@ try {
   $doc.DocumentName = $JobName
   $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController
   $doc.OriginAtMargins = $false
+  # Ask the driver for the booth's paper size, preferring its borderless version.
+  if ($PaperWidth) {
+    $sizes = @($doc.PrinterSettings.PaperSizes | Where-Object { [Math]::Abs($_.Width - $PaperWidth) -le 8 -and [Math]::Abs($_.Height - $PaperHeight) -le 8 })
+    $pick = @($sizes | Where-Object { $_.PaperName -match 'orderless' }) + $sizes | Select-Object -First 1
+    if ($pick) { $doc.DefaultPageSettings.PaperSize = $pick }
+  }
   $doc.add_PrintPage({
       param($source, $e)
       $page = $e.PageBounds

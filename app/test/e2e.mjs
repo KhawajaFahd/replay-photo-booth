@@ -48,7 +48,7 @@ try {
   await kiosk.locator('.welcome').click();
   for (const d of code) await kiosk.locator('.keys button', { hasText: d }).click();
   await kiosk.getByText('Pick your print').waitFor();
-  await kiosk.locator('.card').nth(3).click();
+  await kiosk.locator('.card').nth(2).click(); // six photos
   await kiosk.waitForTimeout(500);
   await snap(kiosk, '02-layout');
   await click(kiosk, 'Next');
@@ -66,6 +66,9 @@ try {
   await kiosk.waitForTimeout(500);
   await snap(kiosk, '06-arrange');
   await click(kiosk, 'Photo 2');
+  await click(kiosk, 'Black & white');
+  await kiosk.waitForTimeout(500);
+  await snap(kiosk, '06b-black-white');
   await click(kiosk, /^Print$/);
   await click(kiosk, /^Print$/);
   await kiosk.getByText('Your print is coming out').waitFor();

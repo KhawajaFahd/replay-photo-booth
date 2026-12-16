@@ -49,7 +49,7 @@ export default function Staff({ onClose }) {
 
   const testPrint = async () => {
     setMessage('Printing test sheet...');
-    const d = await call('test-print', await toJpeg(drawTestSheet()));
+    const d = await call('test-print', await toJpeg(drawTestSheet(state.sheetSize)));
     if (d) setMessage(d.message);
   };
   const newCode = async (prints) => {
@@ -97,6 +97,9 @@ export default function Staff({ onClose }) {
           <select value={state.printerName} onChange={(e) => apply('config', { printerName: e.target.value })}>
             <option value="">Choose a printer</option>
             {state.printers.map((p) => <option key={p}>{p}</option>)}
+          </select>
+          <select aria-label="Paper size" value={state.sheetSize} onChange={(e) => apply('config', { sheetSize: e.target.value })}>
+            <option value="5x7">Paper 5×7 in (13×18 cm)</option><option value="4x6">Paper 4×6 in (10×15 cm)</option>
           </select>
           <button className="a" disabled={busy} onClick={testPrint}><Printer />Test print</button>
           <div className="row">
