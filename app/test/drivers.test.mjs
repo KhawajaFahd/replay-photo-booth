@@ -1,8 +1,8 @@
 import { createServer as createTcp } from 'node:net';
-import { looseGet } from '../server/drivers.mjs';
+import { digicam, looseGet } from '../server/drivers.mjs';
 // The Nikon driver against a fake digiCamControl, and the print flow against a fake printer.
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -91,4 +91,20 @@ test('reads a reply with two Content-Length headers, which fetch refuses', async
   await assert.rejects(fetch(url));
   assert.equal((await (await looseGet(url, 2000)).text()).trim(), '6189355');
   server.close();
+});
+
+test('a temporary photo that cannot be deleted does not fail the shot', async () => {
+  const dir = join(mkdtempSync(join(tmpdir(), 'booth ')), 'incoming');
+  const server = createTcp((c) => c.once('data', (d) => {
+    const path = String(d).split(' ')[1];
+    const target = new URL(path, 'http://x').searchParams.get('param1');
+    if (target) { writeFileSync(`${target}.jpg`, Buffer.from([0xff, 0xd8, 1])); chmodSync(dir, 0o555); }
+    c.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK');
+  }));
+  await new Promise((ok) => server.listen(0, ok));
+  const camera = digicam({ dir, url: () => `http://localhost:${server.address().port}`, settleMs: 0 });
+  const jpeg = await camera.capture();
+  chmodSync(dir, 0o755);
+  server.close();
+  assert.equal(jpeg.length, 3);
 });

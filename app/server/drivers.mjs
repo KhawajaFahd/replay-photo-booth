@@ -39,7 +39,11 @@ export function looseGet(address, ms) {
 }
 
 export function digicam({ url = () => 'http://localhost:5513', exe = () => DIGICAM_EXE, dir, timeoutMs = 10_000, fileWaitMs = 8000, settleMs = 500 }) {
-  rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
+  // Windows refuses to delete a file digiCamControl still has open. That must never fail a
+  // shot or stop the booth: leftovers are cleared on a later shot or the next start.
+  const discard = (path) => { try { rmSync(path, { recursive: true, force: true }); } catch { /* still open */ } };
+  mkdirSync(dir, { recursive: true });
+  for (const f of readdirSync(dir)) discard(join(dir, f));
   let shown = false, askedAt = 0, busy = false, restarting = null;
 
   const get = (path, ms = 3000) => looseGet(url() + path, ms);
@@ -125,7 +129,7 @@ export function digicam({ url = () => 'http://localhost:5513', exe = () => DIGIC
       const file = await waitForFile(name);
       if (!file) { console.error('No photo file arrived. Camera software said OK.'); await restart(); return null; }
       const jpeg = readFileSync(file);
-      rmSync(file, { force: true });
+      for (const f of readdirSync(dir)) discard(join(dir, f));
       return jpeg;
     } finally { busy = false; }
   }
