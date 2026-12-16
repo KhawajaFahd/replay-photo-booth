@@ -1,0 +1,48 @@
+import { app, BrowserWindow, dialog, powerSaveBlocker, session } from 'electron';
+import { randomInt } from 'node:crypto';
+import { appendFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { format } from 'node:util';
+import { startServer } from '../server/index.mjs';
+
+const windowed = process.argv.includes('--windowed');
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+app.commandLine.appendSwitch('disable-pinch');
+
+if (!app.requestSingleInstanceLock()) app.quit();
+else app.whenReady().then(async () => {
+  // Errors go to a file that can be sent for troubleshooting.
+  const log = join(app.getPath('userData'), 'booth.log');
+  const write = (...a) => { try { appendFileSync(log, `${new Date().toISOString()} ${format(...a)}\n`); } catch { /* disk full */ } };
+  console.error = write;
+  write('Booth started', app.getVersion());
+
+  let booth, port, adminUrl;
+  try {
+    ({ booth, port, adminUrl } = await startServer({ dataDir: app.getPath('userData'), onExit: () => app.quit() }));
+  } catch (e) {
+    dialog.showErrorBox('The booth could not start', e.message);
+    return app.quit();
+  }
+  let pin = booth.firstPin;
+  if (process.argv.includes('--reset-pin')) { pin = String(randomInt(0, 1_000_000)).padStart(6, '0'); booth.setPin(pin); }
+  if (pin) {
+    dialog.showMessageBoxSync({ title: 'Staff PIN', message: `Your staff PIN is ${pin}`,
+      detail: `Write it down now. It is not shown again.\n\nPhone admin page: ${adminUrl()}\nStaff menu: hold the top-right corner for 3 seconds.` });
+  }
+
+  const origin = `http://localhost:${port}`;
+  session.defaultSession.setPermissionRequestHandler((wc, permission, done) => done(permission === 'media' && wc.getURL().startsWith(origin)));
+  const win = new BrowserWindow({ width: 1440, height: 960, kiosk: !windowed, autoHideMenuBar: true, backgroundColor: '#4F010E' });
+  // Stay above the digiCamControl windows.
+  if (!windowed) win.setAlwaysOnTop(true, 'screen-saver');
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(origin)) e.preventDefault(); });
+  win.webContents.on('render-process-gone', () => win.reload());
+  await win.loadURL(origin);
+
+  powerSaveBlocker.start('prevent-display-sleep');
+  if (app.isPackaged && process.platform === 'win32') app.setLoginItemSettings({ openAtLogin: true });
+  app.on('second-instance', () => win.focus());
+});
+app.on('window-all-closed', () => app.quit());

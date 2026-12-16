@@ -1,0 +1,142 @@
+// Clicks through admin and customer flows with a fake webcam and saves screenshots.
+import { execFileSync, spawn } from 'node:child_process';
+import { copyFileSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { mkdirSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+
+const shots = fileURLToPath(new URL('../screenshots', import.meta.url));
+mkdirSync(shots, { recursive: true });
+const server = spawn('node', [fileURLToPath(new URL('../server/index.mjs', import.meta.url))], {
+  env: { ...process.env, PORT: '4699', BOOTH_DATA: mkdtempSync(join(tmpdir(), 'booth-e2e-')) },
+});
+const pin = await new Promise((ok) => server.stdout.on('data', (d) => { const m = /PIN.*?(\d{6})/.exec(d); if (m) ok(m[1]); }));
+const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
+const errors = [];
+try {
+  const phone = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const kiosk = await browser.newPage({ viewport: { width: 1440, height: 960 } });
+  for (const p of [phone, kiosk]) p.on('pageerror', (e) => errors.push(e.message));
+  const snap = (p, name) => p.screenshot({ path: `${shots}/${name}.png` });
+  const click = (p, name) => p.getByRole('button', { name }).first().click();
+
+  await phone.goto('http://localhost:4699/admin');
+  await phone.locator('#pin').fill(pin);
+  await click(phone, 'Log in');
+  const makeCode = async (prints) => {
+    await click(phone, 'New code');
+    for (let i = 1; i < prints; i++) await click(phone, 'More');
+    await click(phone, 'Create');
+    const code = await phone.locator('.made strong').innerText();
+    await snap(phone, 'admin-code');
+    await click(phone, 'Back');
+    return code;
+  };
+  const code = await makeCode(2);
+  await snap(phone, 'admin-home');
+
+  await kiosk.goto('http://localhost:4699/');
+  await snap(kiosk, '01-welcome');
+  await kiosk.locator('.welcome').click();
+  for (const d of code) await kiosk.locator('.keys button', { hasText: d }).click();
+  await kiosk.getByText('Pick your print').waitFor();
+  await kiosk.locator('.card').nth(3).click();
+  await kiosk.waitForTimeout(500);
+  await snap(kiosk, '02-layout');
+  await click(kiosk, 'Next');
+  await click(kiosk, '5 s');
+  await kiosk.waitForTimeout(300);
+  await snap(kiosk, '03-timer');
+  await click(kiosk, 'Next');
+  await kiosk.waitForTimeout(800);
+  await snap(kiosk, '04-ready');
+  await click(kiosk, 'Start');
+  await kiosk.waitForTimeout(2500);
+  await snap(kiosk, '05-countdown');
+  await kiosk.getByText('Tap a photo to retake or move it').waitFor({ timeout: 60_000 });
+  await click(kiosk, 'Photo 1');
+  await kiosk.waitForTimeout(500);
+  await snap(kiosk, '06-arrange');
+  await click(kiosk, 'Photo 2');
+  await click(kiosk, /^Print$/);
+  await click(kiosk, /^Print$/);
+  await kiosk.getByText('Your print is coming out').waitFor();
+  await snap(kiosk, '07-done');
+  await click(kiosk, 'Finish');
+
+  // Camera hang: retries once, then asks for staff and keeps the code usable.
+  await click(phone, 'Settings');
+  await click(phone, 'hang');
+  await phone.waitForTimeout(500);
+  await click(phone, 'Back');
+  const second = await makeCode(1);
+  await kiosk.locator('.welcome').click();
+  for (const d of second) await kiosk.locator('.keys button', { hasText: d }).click();
+  await kiosk.locator('.card').first().click();
+  await click(kiosk, 'Next');
+  await click(kiosk, '5 s');
+  await click(kiosk, 'Next');
+  await kiosk.waitForTimeout(800);
+  await click(kiosk, 'Start');
+  await kiosk.getByText('Camera problem').waitFor({ timeout: 45_000 });
+  await snap(kiosk, '08-camera-hang');
+
+  // Staff menu: hold the corner, enter the PIN, test print.
+  await click(kiosk, 'OK');
+  await kiosk.reload();
+  const openStaff = async () => {
+    await kiosk.getByRole('button', { name: 'Staff menu' }).hover();
+    await kiosk.mouse.down(); await kiosk.waitForTimeout(3300); await kiosk.mouse.up();
+    for (const d of pin) await kiosk.locator('.staff .keys button', { hasText: d }).click();
+    await kiosk.getByText('Quick code').waitFor();
+  };
+  // Five quick taps open it too (holding can fail on a touch screen).
+  for (let i = 0; i < 5; i++) await kiosk.getByRole('button', { name: 'Staff menu' }).click();
+  for (const d of pin) await kiosk.locator('.staff .keys button', { hasText: d }).click();
+  await click(kiosk, '2 prints');
+  await kiosk.getByText('valid one week').waitFor();
+  await click(kiosk, 'Back to booth');
+  await openStaff();
+  await kiosk.locator('.staff select').nth(1).selectOption('sim');
+  await snap(kiosk, '09-staff');
+  await click(kiosk, 'Test print');
+  await kiosk.getByText('Simulated. Saved to').waitFor();
+
+  // Nikon mode, against a stand-in for digiCamControl that serves a real picture.
+  const photo = join(mkdtempSync(join(tmpdir(), 'fake-cam-')), 'f.jpg');
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=900x600', '-frames:v', '1', photo]);
+  const fake = createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    if (u.pathname === '/liveview.jpg') return res.end(readFileSync(photo));
+    if (u.searchParams.get('slc') === 'list') return res.end('SERIAL1');
+    if (u.searchParams.get('slc') === 'capturenoaf') copyFileSync(photo, u.searchParams.get('param1') + '.jpg');
+    res.end('OK');
+  });
+  await new Promise((ok) => fake.listen(5513, ok));
+  try {
+    await kiosk.locator('.staff select').nth(0).selectOption('digicam');
+    await kiosk.getByText('Camera: Ready').waitFor();
+    await click(kiosk, 'Back to booth');
+    await click(phone, 'Back').catch(() => {});
+    const third = await makeCode(1);
+    await kiosk.locator('.welcome').click();
+    for (const d of third) await kiosk.locator('.keys button', { hasText: d }).click();
+    await kiosk.locator('.card').first().click();
+    await click(kiosk, 'Next');
+    await click(kiosk, '5 s');
+    await click(kiosk, 'Next');
+    await kiosk.locator('img.live').waitFor();
+    await kiosk.waitForTimeout(800);
+    await snap(kiosk, '10-nikon-preview');
+    await click(kiosk, 'Start');
+    await kiosk.getByText('Tap a photo to retake or move it').waitFor({ timeout: 30_000 });
+    await snap(kiosk, '11-nikon-arrange');
+  } finally { fake.closeAllConnections(); fake.close(); }
+  console.log('PASS', { errors });
+} finally {
+  await browser.close();
+  server.kill();
+}

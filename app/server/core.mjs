@@ -1,0 +1,288 @@
+// All booth rules live here. Screens only display what this returns.
+import { randomInt, randomUUID, scryptSync, randomBytes, timingSafeEqual } from 'node:crypto';
+import { mkdirSync, writeFileSync, unlinkSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { DIGICAM_EXE, digicam, windowsPrinter } from './drivers.mjs';
+
+const MIN = 60_000;
+export class BoothError extends Error {
+  constructor(reason, status = 400, extra = {}) { super(reason); this.reason = reason; this.status = status; this.extra = extra; }
+}
+
+export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 3000, captureTimeoutMs = 10_000,
+  platform = process.platform, printer = windowsPrinter, cameraOptions = {} }) {
+  const photos = join(dataDir, 'photos'), outbox = join(dataDir, 'outbox');
+  mkdirSync(photos, { recursive: true }); mkdirSync(outbox, { recursive: true });
+  const db = new DatabaseSync(join(dataDir, 'booth.db'));
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS codes(id INTEGER PRIMARY KEY, code TEXT UNIQUE, created_at INT, activate_by INT,
+      prints_allowed INT, first_used_at INT, reopened_until INT, cancelled_at INT);
+    CREATE TABLE IF NOT EXISTS sessions(id INTEGER PRIMARY KEY, code_id INT UNIQUE, layout INT, countdown INT DEFAULT 10,
+      round INT DEFAULT 1, slot_order TEXT, retakes INT DEFAULT 0, updated_at INT);
+    CREATE TABLE IF NOT EXISTS shots(id INTEGER PRIMARY KEY, session_id INT, round INT, slot INT, file TEXT, chosen INT, taken_at INT);
+    CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, session_id INT, key TEXT UNIQUE, file TEXT, status TEXT, error TEXT, created_at INT);
+    CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
+  `);
+  const get = (sql, ...a) => db.prepare(sql).get(...a);
+  const all = (sql, ...a) => db.prepare(sql).all(...a);
+  const run = (sql, ...a) => db.prepare(sql).run(...a);
+  const setting = (k, d) => get('SELECT value FROM settings WHERE key=?', k)?.value ?? d;
+  const setSetting = (k, v) => run('INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', k, String(v));
+
+  // On Windows the real hardware is the default; elsewhere the simulators are.
+  const real = platform === 'win32';
+  const cameraMode = () => setting('camera_mode', real ? 'digicam' : 'sim');
+  const printerMode = () => setting('printer_mode', real ? 'windows' : 'sim');
+  const printerName = () => setting('printer_name', '');
+  const sim = { camera: 'ok', printer: 'ok' };
+  const nikon = digicam({ dir: join(dataDir, 'incoming'), url: () => setting('digicam_url', 'http://localhost:5513'),
+    exe: () => setting('digicam_exe', DIGICAM_EXE), timeoutMs: captureTimeoutMs, ...cameraOptions });
+  let nikonConnected = false;
+  async function watchCamera() {
+    if (cameraMode() !== 'digicam') return;
+    nikonConnected = await nikon.connected();
+  }
+
+  // A print that was in flight when the app stopped needs a human to look.
+  run("UPDATE jobs SET status='unknown', error='App restarted during this print' WHERE status='sent'");
+
+  function setPin(pin) {
+    if (!/^\d{6}$/.test(pin)) throw new BoothError('PIN must be 6 numbers');
+    const salt = randomBytes(8).toString('hex');
+    setSetting('pin', `${salt}:${scryptSync(pin, salt, 32).toString('hex')}`);
+  }
+  let firstPin = null;
+  if (!setting('pin')) { firstPin = String(randomInt(0, 1_000_000)).padStart(6, '0'); setPin(firstPin); }
+  const checkPin = (pin) => {
+    const [salt, hash] = setting('pin').split(':');
+    return timingSafeEqual(scryptSync(String(pin), salt, 32), Buffer.from(hash, 'hex'));
+  };
+
+  const printsUsed = (codeId) => get(
+    "SELECT COUNT(*) n FROM jobs j JOIN sessions s ON s.id=j.session_id WHERE s.code_id=? AND j.status!='cancelled'", codeId).n;
+  const printsLeft = (c) => Math.max(0, c.prints_allowed - printsUsed(c.id));
+  // A code lasts one week and ends sooner when its prints are used.
+  const WEEK = 7 * 24 * 60 * MIN;
+  const validUntil = (c) => Math.max(c.created_at + WEEK, c.reopened_until ?? 0);
+  const codeStatus = (c) => c.cancelled_at ? 'cancelled' : printsLeft(c) === 0 ? 'used'
+    : now() > validUntil(c) ? 'expired' : c.first_used_at ? 'in use' : 'waiting';
+
+  const jobs = () => all("SELECT * FROM jobs WHERE status IN ('failed','unknown') ORDER BY id");
+  const paper = () => Number(setting('paper', 100));
+  function health() {
+    const problem = jobs()[0]?.error ?? (paper() <= 0 ? 'Paper is finished'
+      : printerMode() === 'windows' && !printerName() ? 'No printer chosen yet (staff menu)' : null);
+    const down = cameraMode() === 'digicam' ? !nikonConnected : sim.camera === 'down';
+    return { camera: down ? 'down' : 'ok', cameraMode: cameraMode(), printer: problem ? 'blocked' : 'ok', problem, paper: paper(), footer: setting('footer', 'Replay') };
+  }
+
+  let wrong = 0, lockedUntil = 0;
+  function enter(input) {
+    if (now() < lockedUntil) throw new BoothError('locked', 429, { wait: Math.ceil((lockedUntil - now()) / 1000) });
+    const c = get('SELECT * FROM codes WHERE code=?', String(input));
+    if (!c) {
+      if (++wrong >= 5) { wrong = 0; lockedUntil = now() + MIN; throw new BoothError('locked', 429, { wait: 60 }); }
+      throw new BoothError('bad', 404);
+    }
+    wrong = 0;
+    const st = codeStatus(c);
+    if (st === 'cancelled' || st === 'expired' || st === 'used') throw new BoothError(st, 403);
+    const h = health();
+    if (h.camera !== 'ok') throw new BoothError('camera', 503);
+    if (h.printer !== 'ok') throw new BoothError('printer', 503);
+    if (!c.first_used_at) run('UPDATE codes SET first_used_at=? WHERE id=?', now(), c.id);
+    let s = get('SELECT * FROM sessions WHERE code_id=?', c.id);
+    if (!s) s = get('SELECT * FROM sessions WHERE id=?', run('INSERT INTO sessions(code_id, updated_at) VALUES(?,?)', c.id, now()).lastInsertRowid);
+    return view(s.id);
+  }
+
+  function session(id) {
+    const s = get('SELECT * FROM sessions WHERE id=?', Number(id));
+    if (!s) throw new BoothError('no session', 404);
+    const c = get('SELECT * FROM codes WHERE id=?', s.code_id);
+    if (c.cancelled_at) throw new BoothError('cancelled', 403);
+    return { s, c };
+  }
+
+  function view(id) {
+    const { s, c } = session(id);
+    const rows = all('SELECT * FROM shots WHERE session_id=? AND round=? ORDER BY id', s.id, s.round);
+    const slots = [];
+    for (let i = 0; i < (s.layout ?? 0); i++) {
+      const mine = rows.filter((r) => r.slot === i);
+      const chosen = mine.find((r) => r.chosen), old = mine.find((r) => !r.chosen);
+      slots.push(chosen ? { index: i, url: `/api/photos/${chosen.file}`, retaken: mine.length > 1, oldUrl: old ? `/api/photos/${old.file}` : null } : null);
+    }
+    const order = s.slot_order ? JSON.parse(s.slot_order) : slots.map((_, i) => i);
+    const complete = !!s.layout && slots.every(Boolean);
+    const printed = get("SELECT COUNT(*) n FROM jobs WHERE session_id=? AND status!='cancelled'", s.id).n > 0;
+    return {
+      id: s.id, layout: s.layout, countdown: s.countdown, slots, order, printsLeft: printsLeft(c),
+      retakesLeft: Math.max(0, 2 - s.retakes), printed,
+      resume: printed && complete ? 'printed' : complete ? 'arrange' : slots.some(Boolean) ? 'ready' : 'layout',
+    };
+  }
+
+  function update(id, { layout, countdown, order }) {
+    const { s } = session(id);
+    if (layout !== undefined) {
+      if (![1, 2, 3, 4].includes(layout)) throw new BoothError('bad layout');
+      const started = get('SELECT COUNT(*) n FROM shots WHERE session_id=? AND round=?', s.id, s.round).n > 0;
+      if (started && layout !== s.layout) throw new BoothError('layout is locked');
+      run('UPDATE sessions SET layout=?, slot_order=NULL WHERE id=?', layout, s.id);
+    }
+    if (countdown !== undefined) run('UPDATE sessions SET countdown=? WHERE id=?', Math.min(59, Math.max(1, Math.round(countdown))), s.id);
+    if (order !== undefined) {
+      const n = session(id).s.layout;
+      if (!Array.isArray(order) || order.length !== n || [...order].sort().join() !== [...Array(n).keys()].join()) throw new BoothError('bad order');
+      run('UPDATE sessions SET slot_order=? WHERE id=?', JSON.stringify(order), s.id);
+    }
+    return view(id);
+  }
+
+  async function capture(id, slot, jpeg) {
+    const { s } = session(id);
+    if (!(slot >= 0 && slot < s.layout)) throw new BoothError('bad slot');
+    const before = all('SELECT * FROM shots WHERE session_id=? AND round=? AND slot=?', s.id, s.round, slot);
+    if (before.length && (before.length > 1 || s.retakes >= 2)) throw new BoothError('no retakes left', 403);
+    if (cameraMode() === 'digicam') {
+      if (!nikonConnected) throw new BoothError('camera', 503);
+      jpeg = await nikon.capture();
+      if (!jpeg) throw new BoothError('timeout', 504);
+    } else {
+      if (sim.camera === 'down') throw new BoothError('camera', 503);
+      if (sim.camera === 'hang') { await new Promise((r) => setTimeout(r, captureTimeoutMs)); throw new BoothError('timeout', 504); }
+    }
+    if (!jpeg?.length || jpeg[0] !== 0xff || jpeg[1] !== 0xd8) throw new BoothError('not a photo');
+    const file = `${randomUUID()}.jpg`;
+    writeFileSync(join(photos, file), jpeg);
+    if (before.length) {
+      run('UPDATE shots SET chosen=0 WHERE session_id=? AND round=? AND slot=?', s.id, s.round, slot);
+      run('UPDATE sessions SET retakes=retakes+1 WHERE id=?', s.id);
+    }
+    run('INSERT INTO shots(session_id, round, slot, file, chosen, taken_at) VALUES(?,?,?,?,1,?)', s.id, s.round, slot, file, now());
+    return view(id);
+  }
+
+  function useOld(id, slot) {
+    const { s } = session(id);
+    const rows = all('SELECT id, chosen FROM shots WHERE session_id=? AND round=? AND slot=?', s.id, s.round, slot);
+    if (rows.length < 2) throw new BoothError('no old photo');
+    for (const r of rows) run('UPDATE shots SET chosen=? WHERE id=?', r.chosen ? 0 : 1, r.id);
+    return view(id);
+  }
+
+  function newPhotos(id) {
+    const { s } = session(id);
+    run('UPDATE sessions SET round=round+1, layout=NULL, slot_order=NULL WHERE id=?', s.id);
+    return view(id);
+  }
+
+  const finish = (jobId, error) => {
+    try {
+      if (error) run("UPDATE jobs SET status='failed', error=? WHERE id=? AND status='sent'", error, jobId);
+      else if (run("UPDATE jobs SET status='done' WHERE id=? AND status='sent'", jobId).changes) setSetting('paper', paper() - 1);
+    } catch { /* database closed */ }
+  };
+  function send(jobId) {
+    const job = get('SELECT * FROM jobs WHERE id=?', jobId);
+    if (printerMode() === 'windows') {
+      run("UPDATE jobs SET status='sent', error=NULL WHERE id=?", jobId);
+      printer.print(join(outbox, job.file), printerName(), `booth-${job.key}`).then(() => finish(jobId), (e) => { console.error('Print failed:', e.message); finish(jobId, e.message); });
+      return;
+    }
+    const fail = { offline: 'Printer is off or not on Wi-Fi', nopaper: 'Printer is out of paper' }[sim.printer] ?? (paper() <= 0 ? 'Paper is finished' : null);
+    run("UPDATE jobs SET status=?, error=? WHERE id=?", fail ? 'failed' : 'sent', fail, jobId);
+    if (fail) return;
+    setTimeout(() => finish(job.id), printDelayMs).unref();
+  }
+
+  function print(id, key, jpeg) {
+    const { s, c } = session(id);
+    if (!key) throw new BoothError('missing key');
+    if (get('SELECT id FROM jobs WHERE key=?', key)) return view(id); // double tap
+    if (!view(id).slots.every(Boolean) || !s.layout) throw new BoothError('photos missing');
+    if (printsLeft(c) === 0) throw new BoothError('used', 403);
+    if (health().printer !== 'ok') throw new BoothError('printer', 503);
+    if (!jpeg?.length || jpeg[0] !== 0xff || jpeg[1] !== 0xd8) throw new BoothError('not a photo');
+    const file = `${randomUUID()}.jpg`;
+    writeFileSync(join(outbox, file), jpeg);
+    const jobId = run("INSERT INTO jobs(session_id, key, file, status, created_at) VALUES(?,?,?,'reserved',?)", s.id, key, file, now()).lastInsertRowid;
+    send(Number(jobId));
+    return view(id);
+  }
+
+  // Admin
+  const describe = (c) => ({
+    id: c.id, code: c.code, status: codeStatus(c), prints: c.prints_allowed, printsUsed: printsUsed(c.id), validUntil: validUntil(c),
+    jobs: all("SELECT j.id, j.status, j.error FROM jobs j JOIN sessions s ON s.id=j.session_id WHERE s.code_id=? ORDER BY j.id", c.id),
+  });
+  const adminState = () => ({
+    ...health(), now: now(), sim, problemJobs: jobs(),
+    codes: all('SELECT * FROM codes ORDER BY id DESC LIMIT 100').map(describe),
+  });
+  function newCode({ prints }) {
+    if (!(prints >= 1 && prints <= 10)) throw new BoothError('bad code settings');
+    let code;
+    do code = String(randomInt(0, 1_000_000)).padStart(6, '0'); while (get('SELECT id FROM codes WHERE code=?', code));
+    const id = run('INSERT INTO codes(code, created_at, activate_by, prints_allowed) VALUES(?,?,?,?)', code, now(), now() + WEEK, prints).lastInsertRowid;
+    return describe(get('SELECT * FROM codes WHERE id=?', id));
+  }
+  const addPrint = (id) => run('UPDATE codes SET prints_allowed=prints_allowed+1, reopened_until=? WHERE id=? AND cancelled_at IS NULL', now() + WEEK, id);
+  const cancelCode = (id) => run('UPDATE codes SET cancelled_at=? WHERE id=?', now(), id);
+  const cancelJob = (id) => run("UPDATE jobs SET status='cancelled' WHERE id=? AND status IN ('failed','unknown')", id);
+  function printAgain(id) {
+    if (get("SELECT id FROM jobs WHERE id=? AND status IN ('failed','unknown')", id)) send(id);
+  }
+  function settings({ paper: p, footer, pin }) {
+    if (p !== undefined) setSetting('paper', Math.max(0, Math.min(999, Math.round(p))));
+    if (footer !== undefined) setSetting('footer', String(footer).slice(0, 40));
+    if (pin) setPin(pin);
+  }
+  function simulate({ camera, printer }) {
+    if (['ok', 'hang', 'down'].includes(camera)) sim.camera = camera;
+    if (['ok', 'offline', 'nopaper'].includes(printer)) sim.printer = printer;
+  }
+  function purge(hours = 24) {
+    const cutoff = now() - hours * 60 * MIN;
+    for (const r of all('SELECT id, file FROM shots WHERE taken_at<?', cutoff)) {
+      if (existsSync(join(photos, r.file))) unlinkSync(join(photos, r.file));
+      run('DELETE FROM shots WHERE id=?', r.id);
+    }
+    for (const r of all("SELECT file FROM jobs WHERE created_at<? AND status IN ('done','cancelled')", cutoff))
+      if (existsSync(join(outbox, r.file))) unlinkSync(join(outbox, r.file));
+  }
+
+  // Staff menu on the tablet
+  const config = async () => ({
+    ...adminState(), printerMode: printerMode(), printerName: printerName(), digicamExe: setting('digicam_exe', DIGICAM_EXE),
+    printers: await printer.list().catch(() => []),
+  });
+  async function configure({ cameraMode: c, printerMode: p, printerName: n, digicamExe }) {
+    if (['sim', 'digicam'].includes(c)) setSetting('camera_mode', c);
+    if (['sim', 'windows'].includes(p)) setSetting('printer_mode', p);
+    if (n !== undefined) setSetting('printer_name', String(n));
+    if (digicamExe) setSetting('digicam_exe', String(digicamExe));
+    await watchCamera();
+  }
+  async function testPrint(jpeg) {
+    if (!jpeg?.length || jpeg[0] !== 0xff || jpeg[1] !== 0xd8) throw new BoothError('not a photo');
+    const file = join(outbox, `test-${randomUUID()}.jpg`);
+    writeFileSync(file, jpeg);
+    if (printerMode() !== 'windows') return { message: `Simulated. Saved to ${file}` };
+    if (!printerName()) throw new BoothError('Choose a printer first');
+    try { await printer.print(file, printerName(), 'booth-test'); } catch (e) { throw new BoothError(e.message, 502); }
+    return { message: 'Test print sent. Check that nothing important is cut off.' };
+  }
+  async function preview() { return cameraMode() === 'digicam' ? nikon.preview() : null; }
+  async function stopPreview() { if (cameraMode() === 'digicam') await nikon.stopPreview(); }
+  async function restartCamera() { await nikon.restart(); await watchCamera(); }
+  async function startCamera() {
+    if (cameraMode() === 'digicam' && !(await nikon.running())) nikon.launch();
+    await watchCamera();
+  }
+
+  return { config, configure, testPrint, preview, stopPreview, restartCamera, startCamera, watchCamera, setPin, photos, firstPin, health, enter, view, update, capture, useOld, newPhotos, print, checkPin, adminState, newCode,
+    addPrint, cancelCode, cancelJob, printAgain, settings, simulate, purge, close: () => db.close() };
+}

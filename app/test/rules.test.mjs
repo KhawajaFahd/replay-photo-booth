@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { createBooth } from '../server/core.mjs';
+
+const jpg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+const MIN = 60_000;
+function make() {
+  const clock = { t: 1_000_000 };
+  const booth = createBooth({ platform: 'darwin', dataDir: mkdtempSync(join(tmpdir(), 'booth-')), now: () => clock.t, printDelayMs: 5, captureTimeoutMs: 5 });
+  return { booth, clock };
+}
+async function shoot(booth, code, layout = 1) {
+  const s = booth.enter(code);
+  booth.update(s.id, { layout });
+  for (let i = 0; i < layout; i++) await booth.capture(s.id, i, jpg);
+  return s.id;
+}
+const reason = (r) => (e) => e.reason === r;
+
+test('a code lasts one week and ends when its prints are used', () => {
+  const { booth, clock } = make();
+  const a = booth.newCode({ prints: 1 });
+  clock.t += 6 * 24 * 60 * MIN;
+  assert.ok(booth.enter(a.code));
+  clock.t += 2 * 24 * 60 * MIN;
+  assert.throws(() => booth.enter(a.code), reason('expired'));
+});
+
+test('five wrong codes lock the keypad', () => {
+  const { booth } = make();
+  for (let i = 0; i < 4; i++) assert.throws(() => booth.enter('x'), reason('bad'));
+  assert.throws(() => booth.enter('x'), reason('locked'));
+  assert.throws(() => booth.enter(booth.newCode({ prints: 1 }).code), reason('locked'));
+});
+
+test('print limit holds and a double tap prints once', async () => {
+  const { booth } = make();
+  const c = booth.newCode({ prints: 2 });
+  const id = await shoot(booth, c.code);
+  booth.print(id, 'k1', jpg); booth.print(id, 'k1', jpg);
+  assert.equal(booth.view(id).printsLeft, 1);
+  booth.print(id, 'k2', jpg);
+  assert.throws(() => booth.print(id, 'k3', jpg), reason('used'));
+});
+
+test('two retakes per code, one per photo, old photo can be restored', async () => {
+  const { booth } = make();
+  const id = await shoot(booth, booth.newCode({ prints: 1 }).code, 3);
+  const first = booth.view(id).slots[0].url;
+  await booth.capture(id, 0, jpg);
+  await assert.rejects(booth.capture(id, 0, jpg), reason('no retakes left'));
+  assert.equal(booth.useOld(id, 0).slots[0].url, first);
+  await booth.capture(id, 1, jpg);
+  await assert.rejects(booth.capture(id, 2, jpg), reason('no retakes left'));
+});
+
+test('failed print blocks the booth; cancel returns the print', async () => {
+  const { booth } = make();
+  const c = booth.newCode({ prints: 1 });
+  const id = await shoot(booth, c.code);
+  booth.simulate({ printer: 'nopaper' });
+  booth.print(id, 'k1', jpg);
+  assert.equal(booth.health().printer, 'blocked');
+  assert.throws(() => booth.enter(booth.newCode({ prints: 1 }).code), reason('printer'));
+  booth.cancelJob(booth.adminState().problemJobs[0].id);
+  assert.equal(booth.health().printer, 'ok');
+  assert.equal(booth.view(id).printsLeft, 1);
+});
+
+test('camera hang times out without using anything, then resumes', async () => {
+  const { booth } = make();
+  const c = booth.newCode({ prints: 1 });
+  const s = booth.enter(c.code);
+  booth.update(s.id, { layout: 2 });
+  await booth.capture(s.id, 0, jpg);
+  booth.simulate({ camera: 'hang' });
+  await assert.rejects(booth.capture(s.id, 1, jpg), reason('timeout'));
+  booth.simulate({ camera: 'ok' });
+  assert.equal(booth.enter(c.code).resume, 'ready');
+  assert.throws(() => booth.update(s.id, { layout: 4 }), reason('layout is locked'));
+});
+
+test('cancelled code stops an open session; add print reopens an expired one', () => {
+  const { booth, clock } = make();
+  const c = booth.newCode({ prints: 1 });
+  const s = booth.enter(c.code);
+  booth.cancelCode(c.id);
+  assert.throws(() => booth.view(s.id), reason('cancelled'));
+  const d = booth.newCode({ prints: 1 });
+  clock.t += 8 * 24 * 60 * MIN;
+  booth.addPrint(d.id);
+  assert.ok(booth.enter(d.code));
+});

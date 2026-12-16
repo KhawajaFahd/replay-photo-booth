@@ -1,0 +1,31 @@
+name: Build tablet installer
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npx vite build
+      - run: npx electron-builder --win --x64 --publish never
+      - name: Publish the installer as a release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}" --latest --title "Build ${{ github.run_number }}" --notes "${{ github.event.head_commit.message }}" \
+            release/ReplayPhotoBooth-Setup.exe windows/setup-tablet.cmd windows/setup-tablet.ps1 windows/SETUP.md

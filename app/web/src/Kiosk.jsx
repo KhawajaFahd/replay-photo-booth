@@ -1,0 +1,446 @@
+import { ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, BellRing, Camera, CameraOff, Check, ChevronDown, ChevronUp, CircleAlert, CircleCheck, Delete, Hand, Images, LoaderCircle, LogOut, Minus, Plus, Printer, RotateCcw, Ticket, Timer, TriangleAlert, Undo2, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api } from './api.js';
+import logo from './logo.png';
+import { clearImages, drawSheet, toJpeg } from './sheet.js';
+import Staff from './Staff.jsx';
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+let audio;
+function beep(freq = 880, ms = 140) {
+  try {
+    audio ??= new AudioContext();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = freq; g.gain.value = 0.15; o.connect(g).connect(audio.destination);
+    o.start(); o.stop(audio.currentTime + ms / 1000);
+  } catch { /* no sound device */ }
+}
+
+const Btn = ({ icon: Icon, children, kind = 'primary', ...p }) => (
+  <button className={`btn ${kind}`} {...p}>{Icon && <Icon size={36} />}{children && <span>{children}</span>}</button>
+);
+const Back = ({ onClick }) => <button className="btn ghost back" onClick={onClick}><ArrowLeft size={32} /><span>Back</span></button>;
+
+function Sheet({ layout, photos, footer, className = '', onPick, picked, canvasRef }) {
+  const own = useRef(null);
+  const ref = canvasRef ?? own;
+  const key = JSON.stringify([layout, photos, footer]);
+  useEffect(() => { drawSheet(ref.current, layout, photos, footer); }, [key]); // eslint-disable-line
+  const L = { 1: [1800, 1200, [[210, 48, 1380, 920]]], 2: [1200, 1800, [[60, 48, 1080, 720], [60, 792, 1080, 720]]],
+    3: [1800, 1200, [[80, 48, 804, 536], [916, 48, 804, 536], [80, 616, 804, 536]]],
+    4: [1800, 1200, [[48, 100, 732, 488], [804, 100, 732, 488], [48, 612, 732, 488], [804, 612, 732, 488]]] }[layout];
+  return (
+    <div className={`sheet ${className}`} style={{ aspectRatio: `${L[0]} / ${L[1]}` }}>
+      <canvas ref={ref} />
+      {onPick && L[2].map(([x, y, w, h], i) => (
+        <button key={i} aria-label={`Photo ${i + 1}`} className={`hit ${picked === i ? 'picked' : ''}`} onClick={() => onPick(i)}
+          style={{ left: `${(x / L[0]) * 100}%`, top: `${(y / L[1]) * 100}%`, width: `${(w / L[0]) * 100}%`, height: `${(h / L[1]) * 100}%` }} />
+      ))}
+    </div>
+  );
+}
+
+function Code({ onDone, onBack }) {
+  const [digits, setDigits] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const press = async (d) => {
+    if (busy) return;
+    setError('');
+    const next = (digits + d).slice(0, 6);
+    setDigits(next);
+    if (next.length < 6) return;
+    setBusy(true);
+    try { onDone(await api('kiosk/enter', { code: next })); } catch (e) {
+      setError({ bad: "That code isn't right. Try again.", expired: 'This code has expired.', used: 'All prints on this code are used.',
+        cancelled: 'Code not active. Ask at the counter.', locked: `Too many tries. Wait ${e.wait} seconds.`,
+        camera: "We're fixing the camera. Please tell the counter.", printer: 'Printer needs attention. Please tell the counter.' }[e.reason] ?? 'Something went wrong. Please call staff.');
+      setDigits(''); setBusy(false);
+    }
+  };
+  return (
+    <div className="screen split">
+      <Back onClick={onBack} />
+      <div className="col">
+        <h1>Enter your code</h1>
+        <p>6 numbers, from the counter</p>
+        <div className={`boxes ${error ? 'shake' : ''}`}>{[0, 1, 2, 3, 4, 5].map((i) => <b key={i}>{digits[i] ?? ''}</b>)}</div>
+        {error && <p className="error"><CircleAlert size={32} />{error}</p>}
+      </div>
+      <div className="keys">
+        {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => <button key={n} onClick={() => press(String(n))}>{n}</button>)}
+        <span /><button onClick={() => press('0')}>0</button>
+        <button aria-label="Delete" onClick={() => setDigits(digits.slice(0, -1))}><Delete size={40} /></button>
+      </div>
+    </div>
+  );
+}
+
+function Wheel({ value, onChange }) {
+  const ref = useRef(null);
+  useEffect(() => { const el = ref.current; if (Math.round(el.scrollTop / 96) + 1 !== value) el.scrollTo({ top: (value - 1) * 96 }); }, [value]);
+  return (
+    <div className="wheelbox">
+      <button aria-label="Less" className="btn ghost" onClick={() => onChange(Math.max(1, value - 1))}><ChevronUp size={40} /></button>
+      <div className="wheel" ref={ref} onScroll={(e) => { const v = Math.min(59, Math.max(1, Math.round(e.target.scrollTop / 96) + 1)); if (v !== value) onChange(v); }}>
+        <i />{Array.from({ length: 59 }, (_, i) => <div key={i} className={i + 1 === value ? 'on' : ''}>{i + 1}</div>)}<i />
+      </div>
+      <button aria-label="More" className="btn ghost" onClick={() => onChange(Math.min(59, value + 1))}><ChevronDown size={40} /></button>
+    </div>
+  );
+}
+
+// Live view from the Nikon: one JPEG at a time, as fast as they arrive.
+function NikonPreview({ onFrame }) {
+  const [n, setN] = useState(0);
+  const [frozen, setFrozen] = useState(true);
+  const last = useRef(0);
+  const timer = useRef(null);
+  const next = (ms) => { clearTimeout(timer.current); timer.current = setTimeout(() => setN((v) => v + 1), ms); };
+  useEffect(() => {
+    const watch = setInterval(() => setFrozen(Date.now() - last.current > 3000), 1000);
+    return () => { clearInterval(watch); clearTimeout(timer.current); api('kiosk/preview-stop', {}).catch(() => {}); };
+  }, []);
+  return (
+    <>
+      <img className="live" alt="" src={`/api/kiosk/preview.jpg?n=${n}`}
+        onLoad={() => { last.current = Date.now(); setFrozen(false); onFrame(); next(70); }} onError={() => next(500)} />
+      {frozen && <div className="reconnect">Reconnecting camera...</div>}
+    </>
+  );
+}
+
+export default function Kiosk() {
+  const [screen, setScreen] = useState('welcome');
+  const [s, setS] = useState(null);
+  const [footer, setFooter] = useState('Replay');
+  const [layout, setLayout] = useState(null);
+  const [seconds, setSeconds] = useState(10);
+  const [count, setCount] = useState(null);
+  const [shot, setShot] = useState({ n: 1, message: '', frozen: null });
+  const [picked, setPicked] = useState(null);
+  const [copies, setCopies] = useState(1);
+  const [problem, setProblem] = useState(null);
+  const [confirm, setConfirm] = useState(null);
+  const [still, setStill] = useState(false);
+  const [scale, setScale] = useState(1);
+  const [stream, setStream] = useState(null);
+  const [mode, setMode] = useState('sim');
+  const [liveReady, setLiveReady] = useState(false);
+  const [staff, setStaff] = useState(false);
+  const hold = useRef(null);
+  const taps = useRef([]);
+  const run = useRef(0); // bumping this cancels a countdown in progress
+  const sheet = useRef(null);
+  const video = useRef(null);
+
+  const home = useCallback(() => { run.current++; clearImages(); setS(null); setScreen('welcome'); setPicked(null); setConfirm(null); setStill(false); setProblem(null); }, []);
+
+  useEffect(() => {
+    const fit = () => setScale(Math.min(innerWidth / 1440, innerHeight / 960));
+    fit(); addEventListener('resize', fit); return () => removeEventListener('resize', fit);
+  }, []);
+  useEffect(() => { api('kiosk/health').then((h) => { setFooter(h.footer); setMode(h.cameraMode); }).catch(() => {}); }, [screen, staff]);
+
+  // Simulated camera: the webcam. The Nikon adapter replaces this preview and capture.
+  const needCamera = screen === 'ready' || screen === 'shoot';
+  useEffect(() => {
+    if (!needCamera) { setLiveReady(false); return; }
+    if (mode !== 'sim') return;
+    let live, gone = false;
+    navigator.mediaDevices.getUserMedia({ video: { width: 1920, height: 1280 } })
+      .then((m) => { live = m; if (gone) m.getTracks().forEach((t) => t.stop()); else setStream(m); })
+      .catch(() => setProblem('camera'));
+    return () => { gone = true; live?.getTracks().forEach((t) => t.stop()); setStream(null); };
+  }, [needCamera, mode]);
+  useEffect(() => { if (video.current && stream) video.current.srcObject = stream; }, [stream, screen]);
+
+  function grab() {
+    if (mode !== 'sim') return new Blob([]); // the server fires the Nikon
+    const v = video.current;
+    if (!v?.videoWidth) throw Object.assign(new Error('camera'), { reason: 'camera' });
+    const c = document.createElement('canvas');
+    const w = Math.min(v.videoWidth, v.videoHeight * 1.5), h = w / 1.5;
+    c.width = w; c.height = h;
+    c.getContext('2d').drawImage(v, (v.videoWidth - w) / 2, (v.videoHeight - h) / 2, w, h, 0, 0, w, h); // not mirrored
+    return toJpeg(c);
+  }
+
+  // Walk-away guard. Never runs during a countdown or a print.
+  const idleMs = { code: 45e3, layout: 45e3, timer: 45e3, ready: 90e3, arrange: 90e3, copies: 90e3 }[screen];
+  useEffect(() => {
+    if (!idleMs) return;
+    let t = setTimeout(() => setStill(true), idleMs);
+    const reset = () => { clearTimeout(t); t = setTimeout(() => setStill(true), idleMs); };
+    addEventListener('pointerdown', reset);
+    return () => { clearTimeout(t); removeEventListener('pointerdown', reset); };
+  }, [screen, idleMs, still]);
+  useEffect(() => { if (!still) return; const t = setTimeout(home, 15e3); return () => clearTimeout(t); }, [still, home]);
+  useEffect(() => { if (screen !== 'done') return; const t = setTimeout(home, 20e3); return () => clearTimeout(t); }, [screen, home]);
+
+  function fail(e) {
+    if (e.reason === 'cancelled') return home();
+    setProblem(e.reason === 'printer' ? 'printer' : e.reason === 'camera' || e.reason === 'timeout' ? 'camera' : 'other');
+  }
+
+  function cornerDown() {
+    clearTimeout(hold.current);
+    const t = Date.now();
+    taps.current = [...taps.current.filter((x) => t - x < 3000), t];
+    if (taps.current.length >= 5) { taps.current = []; setStaff(true); return; }
+    hold.current = setTimeout(() => setStaff(true), 3000);
+  }
+
+  function entered(next) {
+    setS(next); setSeconds(next.countdown); setLayout(next.layout);
+    setScreen({ layout: 'layout', ready: 'ready', arrange: 'arrange', printed: 'again' }[next.resume]);
+  }
+
+  async function countdown(from, mine) {
+    for (let i = from; i > 0; i--) {
+      if (run.current !== mine) return false;
+      setCount(i); if (i <= 3) beep();
+      await wait(1000);
+    }
+    setCount(null);
+    return run.current === mine;
+  }
+
+  async function takeOne(session, slot, secs, mine) {
+    setShot({ n: slot + 1, message: '', frozen: null });
+    if (!(await countdown(secs, mine))) return null;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const frame = await grab();
+        beep(1500, 90);
+        const next = await api(`kiosk/session/${session.id}/capture?slot=${slot}`, frame);
+        if (run.current !== mine) return null;
+        setS(next); setShot({ n: slot + 1, message: 'Nice one!', frozen: next.slots[slot].url });
+        await wait(2000);
+        return next;
+      } catch (e) {
+        if (attempt || e.reason !== 'timeout') throw e;
+        setShot({ n: slot + 1, message: 'One moment...', frozen: null });
+        if (!(await countdown(3, mine))) return null;
+      }
+    }
+  }
+
+  async function shootAll(retakeSlot) {
+    const mine = ++run.current;
+    setPicked(null); setScreen('shoot');
+    await wait(700); // let the preview start
+    let session = s;
+    try {
+      const todo = retakeSlot !== undefined ? [retakeSlot] : Array.from({ length: s.layout }, (_, i) => i).filter((i) => !s.slots[i]);
+      for (const [n, slot] of todo.entries()) {
+        session = await takeOne(session, slot, n === 0 ? Math.max(5, seconds) : seconds, mine);
+        if (!session) return;
+      }
+      setScreen('arrange');
+    } catch (e) { if (run.current === mine) { setScreen(retakeSlot !== undefined ? 'arrange' : 'ready'); fail(e); } }
+  }
+
+  const act = (path, body) => api(`kiosk/session/${s.id}${path}`, body).then((next) => { setS(next); return next; });
+  const printPhotos = s?.layout ? s.order.map((i) => s.slots[i]?.url ?? null) : [];
+
+  async function print(n) {
+    setScreen('printing');
+    try {
+      await drawSheet(sheet.current, s.layout, printPhotos, footer);
+      const jpeg = await toJpeg(sheet.current);
+      let next = s;
+      for (let i = 0; i < n; i++) next = await api(`kiosk/session/${s.id}/print?key=${crypto.randomUUID()}`, jpeg);
+      setS(next);
+      await wait(1500);
+      const h = await api('kiosk/health');
+      if (h.printer !== 'ok') { setProblem('printer'); setScreen('arrange'); } else setScreen('done');
+    } catch (e) { setScreen('arrange'); fail(e); }
+  }
+
+  function tap(pos) {
+    if (picked === null || picked === pos) return setPicked(picked === pos ? null : pos);
+    const order = [...s.order];
+    [order[pos], order[picked]] = [order[picked], order[pos]];
+    setPicked(null); act('', { order }).catch(fail);
+  }
+
+  const pickedSlot = picked === null || !s ? null : s.slots[s.order[picked]];
+
+  return (
+    <div className={`viewport ${['ready', 'shoot'].includes(screen) ? 'deep' : ''}`}>
+      <div className="stage" style={{ transform: `scale(${scale})` }}>
+        {screen === 'welcome' && (
+          <button className="screen welcome" onClick={() => { beep(600, 60); setScreen('code'); }}>
+            <img src={logo} alt="Replay" />
+            <h1>Replay Photo Booth</h1>
+            <span className="btn primary big"><Camera size={40} />Tap to start</span>
+            <p><Ticket size={28} />Get your code at the counter</p>
+          </button>
+        )}
+
+        {screen === 'code' && <Code onDone={entered} onBack={home} />}
+
+        {screen === 'layout' && s && (
+          <div className="screen">
+            <Back onClick={home} />
+            <header><h1>Pick your print</h1><p>You have {s.printsLeft} {s.printsLeft === 1 ? 'print' : 'prints'}</p></header>
+            <div className="cards">
+              {[1, 2, 3, 4].map((n) => (
+                <button key={n} className={`card ${layout === n ? 'on' : ''}`} onClick={() => setLayout(n)}>
+                  <Sheet layout={n} photos={Array(n).fill(null)} footer={footer} />
+                  <b>{n} {n === 1 ? 'photo' : 'photos'}</b>
+                  {layout === n && <Check size={40} />}
+                </button>
+              ))}
+            </div>
+            <div className="main"><Btn icon={ArrowRight} disabled={!layout} onClick={() => act('', { layout }).then(() => setScreen('timer')).catch(fail)}>Next</Btn></div>
+          </div>
+        )}
+
+        {screen === 'timer' && s && (
+          <div className="screen">
+            <Back onClick={() => setScreen('layout')} />
+            <header><h1><Timer size={52} /> Seconds before each photo</h1></header>
+            <div className="timerrow">
+              <Wheel value={seconds} onChange={setSeconds} />
+              <div className="presets">{[5, 10, 15, 30].map((n) => <button key={n} className={seconds === n ? 'on' : ''} onClick={() => setSeconds(n)}>{n} s</button>)}</div>
+            </div>
+            <div className="main"><Btn icon={ArrowRight} onClick={() => act('', { countdown: seconds }).then(() => setScreen('ready')).catch(fail)}>Next</Btn></div>
+          </div>
+        )}
+
+        {needCamera && s && (
+          <div className="screen camera">
+            {screen === 'ready' ? <Back onClick={() => setScreen(s.slots.some(Boolean) ? 'ready' : 'timer')} />
+              : <button className="btn ghost back" onClick={() => setConfirm('stop')}><X size={32} /><span>Stop</span></button>}
+            <div className="preview">
+              {mode === 'sim' ? <video ref={video} autoPlay playsInline muted /> : <NikonPreview onFrame={() => setLiveReady(true)} />}
+              {shot.frozen && screen === 'shoot' && <img src={shot.frozen} alt="" />}
+              {screen === 'shoot' && count !== null && <div className="count">{count}</div>}
+            </div>
+            <aside>
+              {screen === 'ready' ? (
+                <>
+                  <h1>Get in the frame</h1>
+                  <p>{s.layout} {s.layout === 1 ? 'photo' : 'photos'}, {seconds} seconds each</p>
+                  {seconds < 5 && <p>First photo gives you 5 seconds</p>}
+                  <Btn icon={Camera} disabled={mode === 'sim' ? !stream : !liveReady} onClick={() => shootAll()}>Start</Btn>
+                </>
+              ) : (
+                <>
+                  <h2>{shot.n} of {s.layout}</h2>
+                  <h1>{shot.message || (count !== null && count <= 3 ? 'Look at the camera' : 'Get ready')}</h1>
+                  <ArrowUp size={120} className="latte" />
+                </>
+              )}
+            </aside>
+          </div>
+        )}
+
+        {screen === 'arrange' && s?.layout && (
+          <div className="screen">
+            <header>
+              <h1>{picked === null ? 'Tap a photo to retake or move it' : s.layout > 1 ? 'Now tap another to swap' : 'Retake this photo?'}</h1>
+              <p>{s.printsLeft} {s.printsLeft === 1 ? 'print' : 'prints'} left on your code</p>
+            </header>
+            <div className="arrange"><Sheet layout={s.layout} photos={printPhotos} footer={footer} onPick={tap} picked={picked} /></div>
+            <div className="actions">
+              {pickedSlot && (
+                <>
+                  <Btn kind="secondary" icon={RotateCcw} disabled={pickedSlot.retaken || !s.retakesLeft} onClick={() => shootAll(s.order[picked])}>
+                    {pickedSlot.retaken ? 'Retaken' : `Retake (${s.retakesLeft} left)`}
+                  </Btn>
+                  {pickedSlot.oldUrl && <Btn kind="secondary" icon={Undo2} onClick={() => act('/useOld', { slot: s.order[picked] }).then(() => setPicked(null)).catch(fail)}>Use old one</Btn>}
+                  {s.layout > 1 && <span className="hint"><ArrowLeftRight size={28} />Tap another to swap</span>}
+                </>
+              )}
+            </div>
+            <div className="main">
+              <Btn icon={Printer} disabled={!s.printsLeft} onClick={() => (s.printsLeft > 1 ? (setCopies(1), setScreen('copies')) : setConfirm('print'))}>Print</Btn>
+            </div>
+          </div>
+        )}
+
+        {screen === 'copies' && s && (
+          <div className="screen split">
+            <Back onClick={() => setScreen('arrange')} />
+            <Sheet layout={s.layout} photos={printPhotos} footer={footer} className="copies" />
+            <div className="col">
+              <h1>How many copies?</h1>
+              <p>{s.printsLeft} left on your code</p>
+              <div className="stepper">
+                <button aria-label="Fewer" onClick={() => setCopies(Math.max(1, copies - 1))}><Minus size={40} /></button>
+                <b>{copies}</b>
+                <button aria-label="More" onClick={() => setCopies(Math.min(s.printsLeft, copies + 1))}><Plus size={40} /></button>
+              </div>
+              <Btn icon={Printer} onClick={() => print(copies)}>Print</Btn>
+            </div>
+          </div>
+        )}
+
+        {screen === 'again' && s && (
+          <div className="screen center">
+            <h1>Welcome back</h1>
+            <p>You have {s.printsLeft} {s.printsLeft === 1 ? 'print' : 'prints'} left</p>
+            <Btn icon={Images} onClick={() => setScreen('arrange')}>Same photos</Btn>
+            <Btn kind="secondary" icon={Camera} onClick={() => act('/newPhotos', {}).then((n) => { setLayout(null); setS(n); setScreen('layout'); }).catch(fail)}>New photos</Btn>
+          </div>
+        )}
+
+        {screen === 'printing' && <div className="screen center"><LoaderCircle size={140} className="spin" /><h1>Sending your print...</h1></div>}
+
+        {screen === 'done' && s && (
+          <div className="screen center">
+            <div className="panel">
+              <CircleCheck size={140} />
+              <h1>Your print is coming out</h1>
+              {s.printsLeft > 0 && <Btn kind="dark" icon={Images} onClick={() => setScreen('again')}>Take more photos</Btn>}
+              <Btn kind="dark" icon={LogOut} onClick={home}>Finish</Btn>
+            </div>
+          </div>
+        )}
+
+        {/* staff menu: hold the top-right corner for 3 seconds, or tap it 5 times */}
+        {!['shoot', 'printing'].includes(screen) && !staff && (
+          <button className="corner" aria-label="Staff menu" onContextMenu={(e) => e.preventDefault()}
+            onPointerDown={cornerDown} onPointerUp={() => clearTimeout(hold.current)} />
+        )}
+        {staff && <Staff onClose={() => { setStaff(false); home(); }} />}
+
+        {/* canvas used to build the file sent to the printer */}
+        <canvas ref={sheet} hidden />
+
+        {problem && (
+          <div className="overlay">
+            <div className="panel">
+              {problem === 'camera' ? <CameraOff size={96} /> : problem === 'printer' ? <BellRing size={96} /> : <TriangleAlert size={96} />}
+              <h1>{problem === 'camera' ? 'Camera problem' : problem === 'printer' ? 'Printer needs attention' : 'Something went wrong'}</h1>
+              <p>Your code is safe. Please call staff.</p>
+              <Btn kind="dark" onClick={() => (problem === 'printer' ? home() : setProblem(null))}>OK</Btn>
+            </div>
+          </div>
+        )}
+        {confirm && (
+          <div className="overlay">
+            <div className="panel">
+              <h1>{confirm === 'print' ? 'Print now?' : 'Stop taking photos?'}</h1>
+              <Btn kind="dark" icon={confirm === 'print' ? Printer : X} onClick={() => {
+                setConfirm(null);
+                if (confirm === 'print') print(1);
+                else { run.current++; setCount(null); setShot({ n: 1, message: '', frozen: null }); setScreen('ready'); }
+              }}>{confirm === 'print' ? 'Print' : 'Stop'}</Btn>
+              <Btn kind="quiet" onClick={() => setConfirm(null)}>Go back</Btn>
+            </div>
+          </div>
+        )}
+        {still && (
+          <div className="overlay">
+            <div className="panel"><Hand size={96} /><h1>Still there?</h1><Btn kind="dark" onClick={() => setStill(false)}>I'm here</Btn></div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,56 @@
+{
+  "name": "replay-photo-booth",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "start": "node server/index.mjs",
+    "test": "node --test test/rules.test.mjs test/drivers.test.mjs",
+    "app": "vite build && electron . --windowed",
+    "installer": "vite build && electron-builder --win --x64"
+  },
+  "devDependencies": {
+    "@fontsource/figtree": "^5.3.1",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "lucide-react": "^1.91.0",
+    "playwright": "^1.66.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "vite": "^8.4.3"
+  },
+  "version": "1.0.0",
+  "description": "Replay Photo Booth",
+  "author": "Replay",
+  "main": "electron/main.mjs",
+  "build": {
+    "appId": "pk.replay.photobooth",
+    "productName": "Replay Photo Booth",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "electron/**",
+      "server/**",
+      "dist/**",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "server/print.ps1"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "artifactName": "ReplayPhotoBooth-Setup.${ext}"
+    }
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  }
+}
