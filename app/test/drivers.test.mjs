@@ -1,3 +1,5 @@
+import { createServer as createTcp } from 'node:net';
+import { looseGet } from '../server/drivers.mjs';
 // The Nikon driver against a fake digiCamControl, and the print flow against a fake printer.
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -79,4 +81,14 @@ test('real printer result marks the job done or failed, and print again works', 
   assert.equal(booth.health().printer, 'ok');
   assert.equal(booth.health().paper, 99);
   assert.deepEqual(sent, ['booth-k1', 'booth-k1']);
+});
+
+test('reads a reply with two Content-Length headers, which fetch refuses', async () => {
+  const server = createTcp((c) => c.once('data', () =>
+    c.end('HTTP/1.1 200 OK\r\nContent-Length: 8\r\nContent-Length: 8\r\n\r\n6189355\n')));
+  await new Promise((ok) => server.listen(0, ok));
+  const url = `http://localhost:${server.address().port}/?slc=list`;
+  await assert.rejects(fetch(url));
+  assert.equal((await (await looseGet(url, 2000)).text()).trim(), '6189355');
+  server.close();
 });

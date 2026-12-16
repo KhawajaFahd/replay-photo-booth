@@ -1,3 +1,4 @@
+import { connect } from 'node:net';
 // Real hardware: Nikon D5200 through digiCamControl, Epson through the Windows print system.
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -8,17 +9,56 @@ import { fileURLToPath } from 'node:url';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const DIGICAM_EXE = 'C:\\Program Files (x86)\\digiCamControl\\CameraControl.exe';
 
+// digiCamControl's web server can send headers that strict clients (fetch) refuse,
+// for example Content-Length twice. So read the reply from the socket ourselves.
+export function looseGet(address, ms) {
+  const { hostname, port, host, pathname, search } = new URL(address);
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    const socket = connect({ host: hostname.replace(/^\[|\]$/g, ''), port: Number(port || 80) }, () =>
+      socket.write(`GET ${pathname}${search} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`));
+    const fail = (e) => { clearTimeout(timer); socket.destroy(); reject(e); };
+    const timer = setTimeout(() => fail(new Error('timed out')), ms);
+    const finish = (atEnd) => {
+      const all = Buffer.concat(chunks);
+      const split = all.indexOf('\r\n\r\n');
+      if (split < 0) return atEnd && fail(new Error('no reply'));
+      const head = all.subarray(0, split).toString('latin1');
+      const lengths = [...head.matchAll(/^content-length:\s*(\d+)/gim)].map((m) => Number(m[1]));
+      const length = lengths.length ? Math.max(...lengths) : null;
+      let body = all.subarray(split + 4);
+      if (!atEnd && (length === null || body.length < length)) return;
+      if (length !== null) body = body.subarray(0, length);
+      clearTimeout(timer); socket.destroy();
+      resolve({ ok: /^HTTP\/\S+ 2\d\d/.test(head), text: async () => body.toString('utf8'), arrayBuffer: async () => body });
+    };
+    socket.on('data', (d) => { chunks.push(d); finish(false); });
+    socket.on('end', () => finish(true));
+    socket.on('error', fail);
+  });
+}
+
 export function digicam({ url = () => 'http://localhost:5513', exe = () => DIGICAM_EXE, dir, timeoutMs = 10_000, fileWaitMs = 8000, settleMs = 500 }) {
   rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
   let shown = false, askedAt = 0, busy = false, restarting = null;
 
-  const get = (path, ms = 3000) => fetch(url() + path, { signal: AbortSignal.timeout(ms) });
+  const get = (path, ms = 3000) => looseGet(url() + path, ms);
   // encodeURIComponent, not URLSearchParams: folder names contain spaces.
   const call = async (params, ms) => (await (await get('/?' + Object.entries(params).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&'), ms)).text()).trim();
   const cmd = (name) => get(`/?CMD=${name}`).then((r) => r.arrayBuffer()).catch(() => {});
 
+  // Written to booth.log only when it changes, not on every 5 second check.
+  let lastProblem = '';
+  function report(problem) {
+    if (problem && problem !== lastProblem) console.error(problem);
+    lastProblem = problem;
+  }
   async function connected() {
-    try { const r = await call({ slc: 'list', param1: 'cameras' }); return r !== '' && r !== 'OK'; } catch { return false; }
+    try {
+      const r = await call({ slc: 'list', param1: 'cameras' });
+      report(r !== '' && r !== 'OK' ? '' : `digiCamControl reports no camera (${r || 'empty reply'})`);
+    } catch (e) { report(`Cannot talk to digiCamControl: ${e.message}`); }
+    return !lastProblem;
   }
   const running = () => get('/session.json', 1500).then(() => true, () => false);
 
