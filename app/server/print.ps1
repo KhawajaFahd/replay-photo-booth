@@ -25,11 +25,16 @@ try {
   $doc.DocumentName = $JobName
   $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController
   $doc.OriginAtMargins = $false
-  # Ask the driver for the booth's paper size, preferring its borderless version.
-  if ($PaperWidth) {
-    $sizes = @($doc.PrinterSettings.PaperSizes | Where-Object { [Math]::Abs($_.Width - $PaperWidth) -le 8 -and [Math]::Abs($_.Height - $PaperHeight) -le 8 })
+  # The paper size saved in the printer's preferences wins if it is the booth's size in either
+  # direction (paper can be fed sideways, and borderless settings belong to that saved size).
+  function Same-Size($p) {
+    $short = [Math]::Min($p.Width, $p.Height); $long = [Math]::Max($p.Width, $p.Height)
+    return ([Math]::Abs($short - $PaperWidth) -le 8) -and ([Math]::Abs($long - $PaperHeight) -le 8)
+  }
+  if ($PaperWidth -and -not (Same-Size $doc.DefaultPageSettings.PaperSize)) {
+    $sizes = @($doc.PrinterSettings.PaperSizes | Where-Object { Same-Size $_ })
     $pick = @($sizes | Where-Object { $_.PaperName -match 'orderless' }) + $sizes | Select-Object -First 1
-    # Sizes the driver does not list (such as 5.5 x 8) are asked for as a custom size.
+    # Sizes the driver does not list are asked for as a custom size.
     if (-not $pick) { $pick = New-Object System.Drawing.Printing.PaperSize('Booth', $PaperWidth, $PaperHeight) }
     $doc.DefaultPageSettings.PaperSize = $pick
   }
