@@ -4,6 +4,7 @@ import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { format } from 'node:util';
 import { startServer } from '../server/index.mjs';
+import { startUpdates } from './update.mjs';
 
 const windowed = process.argv.includes('--windowed');
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
@@ -17,9 +18,9 @@ else app.whenReady().then(async () => {
   console.error = write;
   write('Booth started', app.getVersion());
 
-  let booth, port, adminUrl;
+  let booth, port, adminUrl, idleFor, updates;
   try {
-    ({ booth, port, adminUrl } = await startServer({ dataDir: app.getPath('userData'), onExit: () => app.quit() }));
+    ({ booth, port, adminUrl, idleFor } = await startServer({ dataDir: app.getPath('userData'), onExit: () => app.quit(), updates: () => updates }));
   } catch (e) {
     dialog.showErrorBox('The booth could not start', e.message);
     return app.quit();
@@ -43,6 +44,7 @@ else app.whenReady().then(async () => {
 
   powerSaveBlocker.start('prevent-display-sleep');
   if (app.isPackaged && process.platform === 'win32') app.setLoginItemSettings({ openAtLogin: true });
+  if (app.isPackaged && process.platform === 'win32') updates = startUpdates({ version: app.getVersion(), idleFor });
   app.on('second-instance', () => win.focus());
 });
 app.on('window-all-closed', () => app.quit());

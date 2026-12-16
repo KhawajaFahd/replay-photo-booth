@@ -62,6 +62,12 @@ export default function Staff({ onClose }) {
       <div className="top"><h2>Staff menu</h2><button className="a primary" onClick={onClose}><X />Back to booth</button></div>
       {message && <p className="banner">{message}</p>}
       {state.problem && <p className="bad">{state.problem}</p>}
+      {state.update && (
+        <div className="row">
+          <span>Version {state.update.version} · {state.update.status}</span>
+          <button className="a" disabled={busy} onClick={() => apply('update')}><RefreshCw />{state.update.ready ? 'Install now' : 'Check for update'}</button>
+        </div>
+      )}
       {state.problemJobs.map((j) => (
         <div className="row" key={j.id}>
           <button className="a primary" onClick={() => apply('job', { id: j.id, action: 'again' })}><Printer />Print again</button>

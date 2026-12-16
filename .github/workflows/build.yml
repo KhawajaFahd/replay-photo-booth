@@ -19,6 +19,9 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
       - run: npm ci
+      # Every build needs a higher version number, or tablets will not take it.
+      - run: npm version 1.0.${{ github.run_number }} --no-git-tag-version
+        shell: bash
       - run: npm test
       - run: npx vite build
       - run: npx electron-builder --win --x64 --publish never
@@ -26,6 +29,8 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ github.event.head_commit.message }}
         run: |
-          gh release create "build-${{ github.run_number }}" --latest --title "Build ${{ github.run_number }}" --notes "${{ github.event.head_commit.message }}" \
-            release/ReplayPhotoBooth-Setup.exe windows/setup-tablet.cmd windows/setup-tablet.ps1 windows/SETUP.md windows/check-camera.cmd
+          gh release create "v1.0.${{ github.run_number }}" --latest --target "$GITHUB_SHA" --title "Version 1.0.${{ github.run_number }}" --notes "$NOTES" \
+            release/ReplayPhotoBooth-Setup.exe release/ReplayPhotoBooth-Setup.exe.blockmap release/latest.yml \
+            windows/setup-tablet.cmd windows/setup-tablet.ps1 windows/SETUP.md windows/check-camera.cmd

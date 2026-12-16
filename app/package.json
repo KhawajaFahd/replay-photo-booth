@@ -48,9 +48,15 @@
     "nsis": {
       "oneClick": true,
       "artifactName": "ReplayPhotoBooth-Setup.${ext}"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "KhawajaFahd",
+      "repo": "replay-photo-booth"
     }
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "qrcode": "^1.5.4"
   }
 }

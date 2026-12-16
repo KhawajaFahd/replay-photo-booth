@@ -21,10 +21,11 @@ const json = async (req) => { const b = await body(req, 10_000); return b.length
 const reply = (res, status, data, headers = {}) => { res.writeHead(status, { 'content-type': 'application/json', ...headers }); res.end(JSON.stringify(data ?? {})); };
 const file = (res, path) => { res.writeHead(200, { 'content-type': TYPES[extname(path)] ?? 'application/octet-stream' }); createReadStream(path).pipe(res); };
 
-export async function startServer({ port = Number(process.env.PORT ?? 4600), dataDir = process.env.BOOTH_DATA ?? join(root, 'data'), onExit } = {}) {
+export async function startServer({ port = Number(process.env.PORT ?? 4600), dataDir = process.env.BOOTH_DATA ?? join(root, 'data'), onExit, updates } = {}) {
 const booth = createBooth({ dataDir });
 const tokens = new Set();
 let pinFails = 0, pinLock = 0;
+let lastUsed = Date.now(); // last tap that reached the booth; updates wait for a quiet spell
 const lan = () => Object.values(networkInterfaces()).flat().find((i) => i.family === 'IPv4' && !i.internal)?.address;
 const adminUrl = () => `http://${lan() ?? 'localhost'}:${port}/admin`;
 function requirePin(pin) {
@@ -50,6 +51,7 @@ const server = createServer(async (req, res) => {
       }
       // Blocks other websites open in the same browser from posting to the booth.
       if (post && req.headers['x-booth'] !== '1') return reply(res, 403);
+      if (post) lastUsed = Date.now();
       if (p === '/api/kiosk/health') return reply(res, 200, booth.health());
       if (p === '/api/kiosk/preview.jpg') {
         const frame = await booth.preview();
@@ -68,9 +70,10 @@ const server = createServer(async (req, res) => {
         else if (staff === 'settings') booth.settings(b);
         else if (staff === 'restart-camera') await booth.restartCamera();
         else if (staff === 'job') b.action === 'cancel' ? booth.cancelJob(b.id) : booth.printAgain(b.id);
+        else if (staff === 'update') updates?.()?.run();
         else if (staff === 'exit') { reply(res, 200); return onExit?.(); }
         else if (staff !== 'state') return reply(res, 404);
-        return reply(res, 200, { ...(await booth.config()), adminUrl: adminUrl(), qr: await QRCode.toDataURL(adminUrl(), { margin: 1 }) });
+        return reply(res, 200, { ...(await booth.config()), update: updates?.()?.info(), adminUrl: adminUrl(), qr: await QRCode.toDataURL(adminUrl(), { margin: 1 }) });
       }
       if (p === '/api/kiosk/enter' && post) return reply(res, 200, booth.enter((await json(req)).code));
       const m = p.match(/^\/api\/kiosk\/session\/(\d+)(?:\/(\w+))?$/);
@@ -123,7 +126,7 @@ booth.purge();
 await booth.startCamera();
 setInterval(() => booth.purge(), 3_600_000).unref();
 setInterval(() => booth.watchCamera(), 5000).unref();
-return { booth, server, port, adminUrl };
+return { booth, server, port, adminUrl, idleFor: () => Date.now() - lastUsed };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
