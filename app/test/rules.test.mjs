@@ -123,3 +123,15 @@ test('six photos takes three pictures; 2 and 4 are gone', async () => {
   const other = booth.enter(booth.newCode({ prints: 1 }).code);
   for (const layout of [2, 4]) assert.throws(() => booth.update(other.id, { layout }), reason('bad layout'));
 });
+
+test('the owner code never expires and starts a fresh visit each time', () => {
+  const { booth, clock } = make();
+  assert.throws(() => booth.settings({ ownerCode: '12' }));
+  booth.settings({ ownerCode: '246810' });
+  const first = booth.enter('246810');
+  assert.equal(first.printsLeft, 10);
+  clock.t += 400 * 24 * 60 * MIN;
+  assert.notEqual(booth.enter('246810').id, first.id);
+  booth.settings({ ownerCode: '' });
+  assert.throws(() => booth.enter('246810'), reason('bad'));
+});

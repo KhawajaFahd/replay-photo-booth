@@ -65,6 +65,20 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
     return timingSafeEqual(scryptSync(String(pin), salt, 32), Buffer.from(hash, 'hex'));
   };
 
+  // The owner's own code: chosen on the admin page, kept only as a hash on this tablet.
+  // It never expires; each use makes an ordinary one-off code behind the scenes.
+  const isOwnerCode = (code) => {
+    const [salt, hash] = (setting('owner_code') ?? '').split(':');
+    return !!hash && timingSafeEqual(scryptSync(String(code), salt, 32), Buffer.from(hash, 'hex'));
+  };
+  function setOwnerCode(code) {
+    if (code === '') return setSetting('owner_code', '');
+    if (!/^\d{6}$/.test(code)) throw new BoothError('The owner code must be 6 numbers', 400);
+    if (get('SELECT id FROM codes WHERE code=?', code)) throw new BoothError('Choose a different number', 400);
+    const salt = randomBytes(8).toString('hex');
+    setSetting('owner_code', `${salt}:${scryptSync(code, salt, 32).toString('hex')}`);
+  }
+
   const printsUsed = (codeId) => get(
     "SELECT COUNT(*) n FROM jobs j JOIN sessions s ON s.id=j.session_id WHERE s.code_id=? AND j.status!='cancelled'", codeId).n;
   const printsLeft = (c) => Math.max(0, c.prints_allowed - printsUsed(c.id));
@@ -86,17 +100,19 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
   let wrong = 0, lockedUntil = 0;
   function enter(input) {
     if (now() < lockedUntil) throw new BoothError('locked', 429, { wait: Math.ceil((lockedUntil - now()) / 1000) });
-    const c = get('SELECT * FROM codes WHERE code=?', String(input));
-    if (!c) {
+    let c = get('SELECT * FROM codes WHERE code=?', String(input));
+    const owner = !c && isOwnerCode(input);
+    if (!c && !owner) {
       if (++wrong >= 5) { wrong = 0; lockedUntil = now() + MIN; throw new BoothError('locked', 429, { wait: 60 }); }
       throw new BoothError('bad', 404);
     }
     wrong = 0;
-    const st = codeStatus(c);
+    const st = owner ? 'waiting' : codeStatus(c);
     if (st === 'cancelled' || st === 'expired' || st === 'used') throw new BoothError(st, 403);
     const h = health();
     if (h.camera !== 'ok') throw new BoothError('camera', 503);
     if (h.printer !== 'ok') throw new BoothError('printer', 503);
+    if (owner) c = get('SELECT * FROM codes WHERE id=?', newCode({ prints: 10 }).id);
     if (!c.first_used_at) run('UPDATE codes SET first_used_at=? WHERE id=?', now(), c.id);
     let s = get('SELECT * FROM sessions WHERE code_id=?', c.id);
     if (!s) s = get('SELECT * FROM sessions WHERE id=?', run('INSERT INTO sessions(code_id, updated_at) VALUES(?,?)', c.id, now()).lastInsertRowid);
@@ -233,11 +249,12 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
     // Unsold listed codes are shown as their own list, so they do not bury the others.
     codes: all('SELECT * FROM codes WHERE batch=0 OR first_used_at IS NOT NULL ORDER BY COALESCE(first_used_at, created_at) DESC, id DESC LIMIT 100').map(describe),
     unsold: unsold(),
+    hasOwnerCode: !!setting('owner_code'),
   });
   function newCode({ prints }) {
     if (!(prints >= 1 && prints <= 10)) throw new BoothError('bad code settings');
     let code;
-    do code = String(randomInt(0, 1_000_000)).padStart(6, '0'); while (get('SELECT id FROM codes WHERE code=?', code));
+    do code = String(randomInt(0, 1_000_000)).padStart(6, '0'); while (get('SELECT id FROM codes WHERE code=?', code) || isOwnerCode(code));
     const id = run('INSERT INTO codes(code, created_at, activate_by, prints_allowed) VALUES(?,?,?,?)', code, now(), now() + WEEK, prints).lastInsertRowid;
     return describe(get('SELECT * FROM codes WHERE id=?', id));
   }
@@ -255,7 +272,8 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
   function printAgain(id) {
     if (get("SELECT id FROM jobs WHERE id=? AND status IN ('failed','unknown')", id)) send(id);
   }
-  function settings({ paper: p, footer, pin }) {
+  function settings({ paper: p, footer, pin, ownerCode }) {
+    if (ownerCode !== undefined) setOwnerCode(String(ownerCode));
     if (p !== undefined) setSetting('paper', Math.max(0, Math.min(999, Math.round(p))));
     if (footer !== undefined) setSetting('footer', String(footer).slice(0, 40));
     if (pin) setPin(pin);

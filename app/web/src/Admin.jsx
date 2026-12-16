@@ -147,12 +147,14 @@ export default function Admin() {
           <form onSubmit={(e) => {
             e.preventDefault();
             const f = Object.fromEntries(new FormData(e.target));
-            send('settings', { paper: Number(f.paper), footer: f.footer, pin: f.pin || undefined }).then((r) => r && setView({ name: 'home' }));
+            send('settings', { paper: Number(f.paper), footer: f.footer, pin: f.pin || undefined, ownerCode: f.ownerCode || undefined }).then((r) => r && setView({ name: 'home' }));
           }}>
             <label htmlFor="paper">Paper sheets loaded</label><input id="paper" name="paper" type="number" defaultValue={state.paper} />
             <label htmlFor="footer">Text printed under photos</label><input id="footer" name="footer" defaultValue={state.footer} />
             <label htmlFor="newpin">New PIN (leave empty to keep)</label><input id="newpin" name="pin" inputMode="numeric" maxLength={6} />
+            <label htmlFor="owner">Owner code, never expires ({state.hasOwnerCode ? 'set' : 'not set'}; leave empty to keep)</label><input id="owner" name="ownerCode" inputMode="numeric" maxLength={6} autoComplete="off" />
             <button className="a primary">Save</button>
+            {state.hasOwnerCode && <button type="button" className="a link" onClick={() => send('settings', { ownerCode: '' })}>Remove owner code</button>}
             {error && <p className="bad">{error}</p>}
           </form>
           <h3>Test failures (simulator only)</h3>
