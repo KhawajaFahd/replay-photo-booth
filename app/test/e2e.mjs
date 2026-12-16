@@ -37,6 +37,11 @@ try {
   };
   const code = await makeCode(2);
   await snap(phone, 'admin-home');
+  await click(phone, 'Code list');
+  await click(phone, 'Make 100 codes');
+  await phone.locator('.codesheet li').nth(99).waitFor();
+  await snap(phone, 'admin-list');
+  await click(phone, 'Back');
 
   await kiosk.goto('http://localhost:4699/');
   await snap(kiosk, '01-welcome');

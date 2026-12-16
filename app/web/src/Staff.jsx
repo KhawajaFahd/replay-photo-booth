@@ -74,6 +74,12 @@ export default function Staff({ onClose }) {
           <button className="a" onClick={() => apply('job', { id: j.id, action: 'cancel' })}><X />Cancel job</button>
         </div>
       ))}
+      {state.swipeLock !== null && (
+        <div className="row">
+          <span>{state.swipeLock ? 'Edge swipes are locked (restart the tablet once after locking)' : 'Customers can swipe out of the booth'}</span>
+          <button className="a" disabled={busy} onClick={() => apply('swipe-lock', { on: !state.swipeLock })}>{state.swipeLock ? 'Unlock swipes' : 'Lock swipes'}</button>
+        </div>
+      )}
       <div className="grid">
         <section>
           <h3><Camera /> Camera: {state.camera === 'ok' ? 'Ready' : 'Not found'}</h3>

@@ -94,3 +94,22 @@ test('cancelled code stops an open session; add print reopens an expired one', (
   booth.addPrint(d.id);
   assert.ok(booth.enter(d.code));
 });
+
+test('listed codes last one week from when they are made', () => {
+  const { booth, clock } = make();
+  booth.newBatch({ count: 100, prints: 1 });
+  const { unsold, codes } = booth.adminState();
+  assert.equal(unsold.length, 100);
+  assert.equal(codes.length, 0);
+  assert.equal(new Set(unsold.map((c) => c.code)).size, 100);
+  clock.t += 6 * 24 * 60 * MIN;
+  assert.ok(booth.enter(unsold[9].code));
+  assert.equal(booth.adminState().unsold.length, 99);
+  booth.cancelUnsold();
+  assert.throws(() => booth.enter(unsold[0].code), reason('cancelled'));
+  booth.newBatch({ count: 100, prints: 1 });
+  const fresh = booth.adminState().unsold[0];
+  clock.t += 8 * 24 * 60 * MIN;
+  assert.equal(booth.adminState().unsold.length, 0);
+  assert.throws(() => booth.enter(fresh.code), reason('expired'));
+});

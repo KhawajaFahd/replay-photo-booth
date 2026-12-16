@@ -70,6 +70,7 @@ const server = createServer(async (req, res) => {
         else if (staff === 'settings') booth.settings(b);
         else if (staff === 'restart-camera') await booth.restartCamera();
         else if (staff === 'job') b.action === 'cancel' ? booth.cancelJob(b.id) : booth.printAgain(b.id);
+        else if (staff === 'swipe-lock') await booth.lockSwipes(b.on);
         else if (staff === 'update') updates?.()?.run();
         else if (staff === 'exit') { reply(res, 200); return onExit?.(); }
         else if (staff !== 'state') return reply(res, 404);
@@ -102,6 +103,8 @@ const server = createServer(async (req, res) => {
       if (!post) return reply(res, 404);
       let m;
       if (p === '/api/admin/logout') tokens.delete(token);
+      else if (p === '/api/admin/batch') booth.newBatch(await json(req));
+      else if (p === '/api/admin/batch/cancel') booth.cancelUnsold();
       else if (p === '/api/admin/codes') return reply(res, 200, booth.newCode(await json(req)));
       else if ((m = p.match(/^\/api\/admin\/codes\/(\d+)\/(add-print|cancel)$/))) m[2] === 'cancel' ? booth.cancelCode(+m[1]) : booth.addPrint(+m[1]);
       else if ((m = p.match(/^\/api\/admin\/jobs\/(\d+)\/(again|cancel)$/))) m[2] === 'cancel' ? booth.cancelJob(+m[1]) : booth.printAgain(+m[1]);

@@ -1,4 +1,4 @@
-import { ArrowLeft, Ban, Camera, Check, Clock, Hourglass, KeyRound, LogOut, Minus, Plus, Printer, Settings, Ticket, TriangleAlert } from 'lucide-react';
+import { ArrowLeft, Ban, Camera, Check, Clock, Hourglass, KeyRound, List, LogOut, Minus, Plus, Printer, Settings, Ticket, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from './api.js';
 import logo from './logo.png';
@@ -14,6 +14,7 @@ export default function Admin() {
   const [error, setError] = useState('');
   const [prints, setPrints] = useState(1);
   const [showOld, setShowOld] = useState(false);
+  const [sure, setSure] = useState(false);
 
   const load = useCallback(() => api('admin/state').then((s) => { setState(s); setAuth(true); }).catch((e) => { if (e.reason === 'login') setAuth(false); }), []);
   useEffect(() => { load(); const t = setInterval(load, 4000); return () => clearInterval(t); }, [load]);
@@ -58,6 +59,8 @@ export default function Admin() {
             <div><Ticket size={22} />Paper left<b className={state.paper <= 5 ? 'bad' : 'good'}>{state.paper}</b></div>
           </div>
           <button className="a primary wide" onClick={() => setView({ name: 'new' })}><Plus size={22} />New code</button>
+          {state.unsold.length < 10 && <div className="banner"><TriangleAlert size={22} />{state.unsold.length === 0 ? 'No listed codes left.' : `Only ${state.unsold.length} listed codes left.`} Open Code list to make 100 more.</div>}
+          <button className="a wide" onClick={() => { setSure(false); setView({ name: 'list' }); }}><List size={22} />Code list ({state.unsold.length} unused)</button>
           <h3>Codes</h3>
           {list.length === 0 && <p>No codes yet.</p>}
           {list.map((c) => {
@@ -71,6 +74,30 @@ export default function Admin() {
           <button className="a link" onClick={() => setShowOld(!showOld)}>{showOld ? 'Hide expired' : 'Show expired'}</button>
           <button className="a" onClick={() => setView({ name: 'settings' })}><Settings size={20} />Settings</button>
           <button className="a link" onClick={() => send('logout').then(() => setAuth(false))}><LogOut size={20} />Log out</button>
+        </>
+      )}
+
+      {view.name === 'list' && (
+        <>
+          {back}
+          <h2>Code list</h2>
+          <p>Write one code on each invoice. The codes last one week from when you make them. Keep this list out of sight.</p>
+          <p>Prints per code</p>
+          <div className="row">
+            <button className="a" aria-label="Fewer" onClick={() => setPrints(Math.max(1, prints - 1))}><Minus size={20} /></button>
+            <b className="num">{prints}</b>
+            <button className="a" aria-label="More" onClick={() => setPrints(Math.min(10, prints + 1))}><Plus size={20} /></button>
+          </div>
+          <button className="a primary wide" onClick={() => send('batch', { count: 100, prints })}><Plus size={22} />Make 100 codes</button>
+          {error && <p className="bad">{error}</p>}
+          {state.unsold.length > 0 && (
+            <>
+              <p>{state.unsold.length} unused. First ones expire {day(state.unsold[0].validUntil)}.</p>
+              <button className="a wide" onClick={() => window.print()}><Printer size={20} />Print this list</button>
+              <ol className="codesheet">{state.unsold.map((c) => <li key={c.code}><b>{c.code}</b><small>{c.prints} {c.prints === 1 ? 'print' : 'prints'}</small></li>)}</ol>
+              <button className="a link" onClick={() => { if (sure) { send('batch/cancel'); setSure(false); } else setSure(true); }}>{sure ? 'Tap again to cancel all unused codes' : 'Cancel all unused codes'}</button>
+            </>
+          )}
         </>
       )}
 

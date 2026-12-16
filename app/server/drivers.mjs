@@ -148,3 +148,19 @@ export const windowsPrinter = {
   list: async () => (process.platform !== 'win32' ? [] : (await ps(['-Command', 'Get-Printer | Select-Object -ExpandProperty Name'], 20_000)).split(/\r?\n/).filter(Boolean)),
   print: (image, printer, jobName) => ps(['-File', psScript, '-Image', image, '-Printer', printer, '-JobName', jobName], 220_000),
 };
+
+// Windows edge swipes (task view, widgets) can only be turned off by a Windows policy, which
+// needs administrator rights. Windows asks for them when the staff button is tapped.
+const EDGE_KEY = 'HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\EdgeUI';
+export const swipeLock = {
+  // null = not a Windows tablet
+  isOn: () => (process.platform !== 'win32' ? Promise.resolve(null) : new Promise((resolve) => {
+    execFile('reg.exe', ['query', EDGE_KEY, '/v', 'AllowEdgeSwipe'], { windowsHide: true }, (err, out) => resolve(!err && /AllowEdgeSwipe\s+REG_DWORD\s+0x0\b/i.test(out)));
+  })),
+  set: (on) => {
+    if (process.platform !== 'win32') return Promise.resolve();
+    const change = `reg.exe add "${EDGE_KEY}" /v AllowEdgeSwipe /t REG_DWORD /d ${on ? 0 : 1} /f`;
+    const encoded = Buffer.from(change, 'utf16le').toString('base64');
+    return ps(['-Command', `Start-Process powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile -EncodedCommand ${encoded}'`], 120_000);
+  },
+};

@@ -3,7 +3,7 @@ import { randomInt, randomUUID, scryptSync, randomBytes, timingSafeEqual } from 
 import { mkdirSync, writeFileSync, unlinkSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { DIGICAM_EXE, digicam, windowsPrinter } from './drivers.mjs';
+import { DIGICAM_EXE, digicam, windowsPrinter, swipeLock } from './drivers.mjs';
 
 const MIN = 60_000;
 export class BoothError extends Error {
@@ -52,6 +52,9 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
     const salt = randomBytes(8).toString('hex');
     setSetting('pin', `${salt}:${scryptSync(pin, salt, 32).toString('hex')}`);
   }
+  // batch=1 marks codes made as a list in one go.
+  if (!all('PRAGMA table_info(codes)').some((c) => c.name === 'batch')) db.exec('ALTER TABLE codes ADD COLUMN batch INT DEFAULT 0');
+
   let firstPin = null;
   if (!setting('pin')) { firstPin = String(randomInt(0, 1_000_000)).padStart(6, '0'); setPin(firstPin); }
   const checkPin = (pin) => {
@@ -220,7 +223,9 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
   });
   const adminState = () => ({
     ...health(), now: now(), sim, problemJobs: jobs(),
-    codes: all('SELECT * FROM codes ORDER BY id DESC LIMIT 100').map(describe),
+    // Unsold listed codes are shown as their own list, so they do not bury the others.
+    codes: all('SELECT * FROM codes WHERE batch=0 OR first_used_at IS NOT NULL ORDER BY COALESCE(first_used_at, created_at) DESC, id DESC LIMIT 100').map(describe),
+    unsold: unsold(),
   });
   function newCode({ prints }) {
     if (!(prints >= 1 && prints <= 10)) throw new BoothError('bad code settings');
@@ -229,6 +234,14 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
     const id = run('INSERT INTO codes(code, created_at, activate_by, prints_allowed) VALUES(?,?,?,?)', code, now(), now() + WEEK, prints).lastInsertRowid;
     return describe(get('SELECT * FROM codes WHERE id=?', id));
   }
+  function newBatch({ count, prints }) {
+    if (!(Number.isInteger(count) && count >= 1 && count <= 100) || !(prints >= 1 && prints <= 10)) throw new BoothError('bad code settings');
+    if (unsold().length + count > 500) throw new BoothError('Too many unused codes. Cancel the old list first.', 400);
+    for (let i = 0; i < count; i++) run('UPDATE codes SET batch=1 WHERE id=?', newCode({ prints }).id);
+  }
+  const unsold = () => all('SELECT * FROM codes WHERE batch=1 AND first_used_at IS NULL AND cancelled_at IS NULL ORDER BY id')
+    .filter((c) => now() <= validUntil(c)).map((c) => ({ code: c.code, prints: c.prints_allowed, validUntil: validUntil(c) }));
+  const cancelUnsold = () => run('UPDATE codes SET cancelled_at=? WHERE batch=1 AND first_used_at IS NULL AND cancelled_at IS NULL', now());
   const addPrint = (id) => run('UPDATE codes SET prints_allowed=prints_allowed+1, reopened_until=? WHERE id=? AND cancelled_at IS NULL', now() + WEEK, id);
   const cancelCode = (id) => run('UPDATE codes SET cancelled_at=? WHERE id=?', now(), id);
   const cancelJob = (id) => run("UPDATE jobs SET status='cancelled' WHERE id=? AND status IN ('failed','unknown')", id);
@@ -258,6 +271,7 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
   const config = async () => ({
     ...adminState(), printerMode: printerMode(), printerName: printerName(), digicamExe: setting('digicam_exe', DIGICAM_EXE),
     printers: await printer.list().catch(() => []),
+    swipeLock: await swipeLock.isOn(),
   });
   async function configure({ cameraMode: c, printerMode: p, printerName: n, digicamExe }) {
     if (['sim', 'digicam'].includes(c)) setSetting('camera_mode', c);
@@ -266,6 +280,8 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
     if (digicamExe) setSetting('digicam_exe', String(digicamExe));
     await watchCamera();
   }
+  // Declining the Windows question leaves it unchanged; the menu then shows the real state.
+  const lockSwipes = (on) => swipeLock.set(!!on).catch((e) => console.error('Swipe lock:', e.message));
   async function testPrint(jpeg) {
     if (!jpeg?.length || jpeg[0] !== 0xff || jpeg[1] !== 0xd8) throw new BoothError('not a photo');
     const file = join(outbox, `test-${randomUUID()}.jpg`);
@@ -283,6 +299,6 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
     await watchCamera();
   }
 
-  return { config, configure, testPrint, preview, stopPreview, restartCamera, startCamera, watchCamera, setPin, photos, firstPin, health, enter, view, update, capture, useOld, newPhotos, print, checkPin, adminState, newCode,
+  return { lockSwipes, newBatch, cancelUnsold, config, configure, testPrint, preview, stopPreview, restartCamera, startCamera, watchCamera, setPin, photos, firstPin, health, enter, view, update, capture, useOld, newPhotos, print, checkPin, adminState, newCode,
     addPrint, cancelCode, cancelJob, printAgain, settings, simulate, purge, close: () => db.close() };
 }

@@ -133,3 +133,14 @@ body:has(.admin) { background: var(--cream); }
 .staff .keys button { color: var(--cream); }
 .staff .top { display: flex; justify-content: space-between; align-items: center; }
 .staff img { width: 220px; align-self: center; }
+
+.codesheet { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; padding-left: 28px; }
+.codesheet li { font-size: 14px; }
+.codesheet b { display: block; font-size: 22px; letter-spacing: 2px; }
+/* Printing from the phone or a computer gives just the codes. */
+@media print {
+  .admin > *:not(.codesheet) { display: none !important; }
+  .admin { max-width: none; background: #fff; color: #000; }
+  .codesheet { grid-template-columns: repeat(5, 1fr); }
+  .codesheet li { break-inside: avoid; }
+}
