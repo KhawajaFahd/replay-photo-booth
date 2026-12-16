@@ -48,12 +48,15 @@ try {
       if (($picture.Width -gt $picture.Height) -ne ($page.Width -gt $page.Height)) {
         $picture.RotateFlip([System.Drawing.RotateFlipType]::Rotate90FlipNone)
       }
-      # Fill the whole page and keep the picture's shape.
-      $scale = [Math]::Max($page.Width / $picture.Width, $page.Height / $picture.Height)
+      # Fit the whole sheet inside what the printer can actually print, so the logo is never cut off.
+      # (0,0) is the corner of that printable area. Windows reports it unturned on landscape pages.
+      $pw = $area.Width; $ph = $area.Height
+      if ($e.PageSettings.Landscape) { $pw = $area.Height; $ph = $area.Width }
+      $scale = [Math]::Min($pw / $picture.Width, $ph / $picture.Height)
       $w = $picture.Width * $scale
       $h = $picture.Height * $scale
-      $x = ($page.Width - $w) / 2 - $e.PageSettings.HardMarginX
-      $y = ($page.Height - $h) / 2 - $e.PageSettings.HardMarginY
+      $x = ($pw - $w) / 2
+      $y = ($ph - $h) / 2
       $e.Graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
       $e.Graphics.DrawImage($picture, [single]$x, [single]$y, [single]$w, [single]$h)
     })
