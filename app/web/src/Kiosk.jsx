@@ -2,7 +2,7 @@ import { ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, BellRing, Camera, Camer
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api.js';
 import logo from './logo.png';
-import { clearImages, drawSheet, layoutFor, toJpeg } from './sheet.js';
+import { adjusted, clearImages, drawSheet, layoutFor, toJpeg } from './sheet.js';
 import Staff from './Staff.jsx';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -124,6 +124,7 @@ export default function Kiosk() {
   const [footer, setFooter] = useState('Replay');
   const [size, setSize] = useState('5.5x8');
   const [mono, setMono] = useState(false);
+  const [adjust, setAdjust] = useState();
   const [layout, setLayout] = useState(null);
   const [seconds, setSeconds] = useState(10);
   const [count, setCount] = useState(null);
@@ -150,7 +151,7 @@ export default function Kiosk() {
     const fit = () => setScale(Math.min(innerWidth / 1440, innerHeight / 960));
     fit(); addEventListener('resize', fit); return () => removeEventListener('resize', fit);
   }, []);
-  useEffect(() => { api('kiosk/health').then((h) => { setFooter(h.footer); setMode(h.cameraMode); setSize(h.sheetSize); }).catch(() => {}); }, [screen, staff]);
+  useEffect(() => { api('kiosk/health').then((h) => { setFooter(h.footer); setMode(h.cameraMode); setSize(h.sheetSize); setAdjust(h.adjust); }).catch(() => {}); }, [screen, staff]);
 
   // Simulated camera: the webcam. The Nikon adapter replaces this preview and capture.
   const needCamera = screen === 'ready' || screen === 'shoot';
@@ -258,7 +259,7 @@ export default function Kiosk() {
     setScreen('printing');
     try {
       await drawSheet(sheet.current, s.layout, printPhotos, footer, { size, mono });
-      const jpeg = await toJpeg(sheet.current);
+      const jpeg = await toJpeg(adjusted(sheet.current, adjust));
       let next = s;
       for (let i = 0; i < n; i++) next = await api(`kiosk/session/${s.id}/print?key=${crypto.randomUUID()}`, jpeg);
       setS(next);

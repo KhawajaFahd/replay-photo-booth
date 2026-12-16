@@ -93,20 +93,44 @@ export async function drawSheet(canvas, layout, photos, footer, { size, mono } =
 
 export const clearImages = () => images.clear();
 
-// Ruler sheet for the first print: shows how much the printer trims off each edge.
+const MM = 300 / 25.4;
+
+// Test sheet, upright like the paper in the tray: a ruler runs in from each edge,
+// so whatever the printer cuts off can be read in millimetres.
 export function drawTestSheet(size) {
-  const [short, long] = SIZES[size] ?? SIZES['5.5x8'];
-  const c = document.createElement('canvas'); c.width = long; c.height = short;
+  const [W, H] = SIZES[size] ?? SIZES['5.5x8'];
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
   const x = c.getContext('2d');
-  x.fillStyle = '#fff'; x.fillRect(0, 0, long, short);
-  x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = '32px Figtree';
-  [0, 30, 60, 90, 120].forEach((m, i) => {
-    x.strokeStyle = ['#000', '#b3261e', '#8a4b00', '#1f5c38', '#4F010E'][i]; x.fillStyle = x.strokeStyle; x.lineWidth = 4;
-    x.strokeRect(m + 2, m + 2, long - 4 - 2 * m, short - 4 - 2 * m);
-    x.fillText(`${m} px`, 250 + i * 280, m + 20);
+  x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
+  x.strokeStyle = x.fillStyle = '#000'; x.lineWidth = 4; x.textAlign = 'center'; x.textBaseline = 'middle';
+  [['TOP', W / 2, 0, 0, 1], ['BOTTOM', W / 2, H, 0, -1], ['LEFT', 0, H / 2, 1, 0], ['RIGHT', W, H / 2, -1, 0]].forEach(([name, ex, ey, ix, iy]) => {
+    x.font = '32px Figtree';
+    for (let mm = 0; mm <= 30; mm += 5) {
+      const px = ex + ix * (mm * MM + 2), py = ey + iy * (mm * MM + 2);
+      // a staircase of ticks, so their numbers do not sit on top of each other
+      const off = (mm / 5 - 3) * 75;
+      const tx = px + (iy ? off : 0), ty = py + (ix ? off : 0);
+      x.beginPath(); x.moveTo(tx - (iy ? 30 : 0), ty - (ix ? 30 : 0)); x.lineTo(tx + (iy ? 30 : 0), ty + (ix ? 30 : 0)); x.stroke();
+      x.fillText(String(mm), tx + ix * 26, ty + iy * 22);
+    }
+    x.font = '800 60px Figtree'; x.fillText(name, ex + ix * 50 * MM, ey + iy * 45 * MM);
   });
-  x.fillStyle = '#4F010E'; x.font = '800 90px Figtree'; x.fillText(`Replay test print ${size ?? '5.5x8'}`, long / 2, short / 2);
+  x.font = '800 60px Figtree'; x.fillText(`Replay test ${size ?? '5.5x8'}`, W / 2, H / 2);
   return c;
+}
+
+// Staff alignment: shrink and nudge the finished sheet to suit how this printer takes the paper.
+// x and y are millimetres on the paper as it sits in the tray (right and down are positive).
+export function adjusted(canvas, { scale = 100, x = 0, y = 0 } = {}) {
+  if (scale === 100 && !x && !y) return canvas;
+  const W = canvas.width, H = canvas.height, k = scale / 100;
+  const out = document.createElement('canvas'); out.width = W; out.height = H;
+  const ctx = out.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+  // The printer turns a wide sheet a quarter turn clockwise, so turn the nudge with it.
+  const [dx, dy] = W > H ? [y, -x] : [x, y];
+  ctx.drawImage(canvas, (W - W * k) / 2 + dx * MM, (H - H * k) / 2 + dy * MM, W * k, H * k);
+  return out;
 }
 
 export const toJpeg = (canvas) => new Promise((ok) => canvas.toBlob(ok, 'image/jpeg', 0.92));

@@ -94,7 +94,7 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
     const problem = jobs()[0]?.error ?? (paper() <= 0 ? 'Paper is finished'
       : printerMode() === 'windows' && !printerName() ? 'No printer chosen yet (staff menu)' : null);
     const down = cameraMode() === 'digicam' ? !nikonConnected : sim.camera === 'down';
-    return { camera: down ? 'down' : 'ok', cameraMode: cameraMode(), printer: problem ? 'blocked' : 'ok', problem, paper: paper(), footer: setting('footer', 'Replay'), sheetSize: sheetSize() };
+    return { camera: down ? 'down' : 'ok', cameraMode: cameraMode(), printer: problem ? 'blocked' : 'ok', problem, paper: paper(), footer: setting('footer', 'Replay'), sheetSize: sheetSize(), adjust: adjust() };
   }
 
   let wrong = 0, lockedUntil = 0;
@@ -130,6 +130,8 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
   // 6 prints three pictures twice, so only three are taken.
   const shots = (layout) => (layout === 6 ? 3 : layout ?? 0);
   const sheetSize = () => setting('sheet_size', '5.5x8');
+  const adjust = () => JSON.parse(setting('adjust', '{"scale":100,"x":0,"y":0}'));
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, Math.round(Number(v) || 0)));
 
   function view(id) {
     const { s, c } = session(id);
@@ -298,7 +300,8 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
     printers: await printer.list().catch(() => []),
     swipeLock: await swipeLock.isOn(),
   });
-  async function configure({ cameraMode: c, printerMode: p, printerName: n, digicamExe, sheetSize: size }) {
+  async function configure({ cameraMode: c, printerMode: p, printerName: n, digicamExe, sheetSize: size, adjust: a }) {
+    if (a) setSetting('adjust', JSON.stringify({ scale: clamp(a.scale, 60, 110), x: clamp(a.x, -30, 30), y: clamp(a.y, -30, 30) }));
     if (['5.5x8', '5x7', '4x6'].includes(size)) setSetting('sheet_size', size);
     if (['sim', 'digicam'].includes(c)) setSetting('camera_mode', c);
     if (['sim', 'windows'].includes(p)) setSetting('printer_mode', p);

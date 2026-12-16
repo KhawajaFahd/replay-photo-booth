@@ -1,6 +1,6 @@
 import { Camera, Delete, LogOut, Power, Printer, RefreshCw, Ticket, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { drawTestSheet, toJpeg } from './sheet.js';
+import { adjusted, drawTestSheet, toJpeg } from './sheet.js';
 
 export default function Staff({ onClose }) {
   const [pin, setPin] = useState('');
@@ -49,7 +49,7 @@ export default function Staff({ onClose }) {
 
   const testPrint = async () => {
     setMessage('Printing test sheet...');
-    const d = await call('test-print', await toJpeg(drawTestSheet(state.sheetSize)));
+    const d = await call('test-print', await toJpeg(adjusted(drawTestSheet(state.sheetSize), state.adjust)));
     if (d) setMessage(d.message);
   };
   const newCode = async (prints) => {
@@ -101,6 +101,12 @@ export default function Staff({ onClose }) {
           <select aria-label="Paper size" value={state.sheetSize} onChange={(e) => apply('config', { sheetSize: e.target.value })}>
             <option value="5.5x8">Paper 5.5×8 in (14×20 cm)</option><option value="5x7">Paper 5×7 in (13×18 cm)</option><option value="4x6">Paper 4×6 in (10×15 cm)</option>
           </select>
+          <p>Line up the print: {state.adjust.x} mm right, {state.adjust.y} mm down, size {state.adjust.scale}%</p>
+          <div className="row">
+            {[['Move left', 'x', -2], ['Move right', 'x', 2], ['Move up', 'y', -2], ['Move down', 'y', 2], ['Smaller', 'scale', -2], ['Bigger', 'scale', 2]].map(([label, key, step]) => (
+              <button key={label} className="a" disabled={busy} onClick={() => apply('config', { adjust: { ...state.adjust, [key]: state.adjust[key] + step } })}>{label}</button>
+            ))}
+          </div>
           <button className="a" disabled={busy} onClick={testPrint}><Printer />Test print</button>
           <div className="row">
             <span>Paper: {state.paper}</span>
