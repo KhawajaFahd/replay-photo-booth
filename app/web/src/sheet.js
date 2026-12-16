@@ -4,12 +4,12 @@ import logo from './logo.png';
 // Paper sizes in pixels at 300 dpi: [short side, long side].
 export const SIZES = { '5.5x8': [1650, 2400], '5x7': [1500, 2100], '4x6': [1200, 1800] };
 
-// 1 = one picture (landscape). 3 = three stacked. 6 = the same three twice, to cut down the middle.
+// 1 = one picture. 3 = three stacked. 6 = the same three twice, to cut down the middle.
 // Each slot is [x, y, width, height, photo number]; margins survive borderless trimming.
 export function layoutFor(layout, size = '5.5x8') {
   const [short, long] = SIZES[size] ?? SIZES['5.5x8'];
-  if (layout === 1) {
-    const w = long, h = short, m = 56, brand = 170;
+  if (layout === 1) { // upright: the picture above, the logo underneath
+    const w = short, h = long, m = 56, brand = 170;
     return { w, h, slots: [[m, m, w - 2 * m, h - 3 * m - brand, 0]], brands: [[m, h - m - brand, w - 2 * m, brand]] };
   }
   const w = short, h = long, cols = layout === 6 ? 2 : 1, col = w / cols, m = layout === 6 ? 44 : 56, gap = 26, brand = 160;
