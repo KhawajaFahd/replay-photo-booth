@@ -29,7 +29,9 @@ try {
   if ($PaperWidth) {
     $sizes = @($doc.PrinterSettings.PaperSizes | Where-Object { [Math]::Abs($_.Width - $PaperWidth) -le 8 -and [Math]::Abs($_.Height - $PaperHeight) -le 8 })
     $pick = @($sizes | Where-Object { $_.PaperName -match 'orderless' }) + $sizes | Select-Object -First 1
-    if ($pick) { $doc.DefaultPageSettings.PaperSize = $pick }
+    # Sizes the driver does not list (such as 5.5 x 8) are asked for as a custom size.
+    if (-not $pick) { $pick = New-Object System.Drawing.Printing.PaperSize('Booth', $PaperWidth, $PaperHeight) }
+    $doc.DefaultPageSettings.PaperSize = $pick
   }
   $doc.add_PrintPage({
       param($source, $e)

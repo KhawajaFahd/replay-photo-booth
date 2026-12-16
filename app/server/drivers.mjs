@@ -147,7 +147,7 @@ const ps = (args, timeout) => new Promise((resolve, reject) => {
 export const windowsPrinter = {
   list: async () => (process.platform !== 'win32' ? [] : (await ps(['-Command', 'Get-Printer | Select-Object -ExpandProperty Name'], 20_000)).split(/\r?\n/).filter(Boolean)),
   print: (image, printer, jobName, size) => {
-    const [w, h] = size === '4x6' ? [400, 600] : [500, 700]; // hundredths of an inch
+    const [w, h] = { '4x6': [400, 600], '5x7': [500, 700] }[size] ?? [550, 800]; // hundredths of an inch
     return ps(['-File', psScript, '-Image', image, '-Printer', printer, '-JobName', jobName, '-PaperWidth', String(w), '-PaperHeight', String(h)], 220_000);
   },
 };

@@ -99,7 +99,7 @@ export default function Staff({ onClose }) {
             {state.printers.map((p) => <option key={p}>{p}</option>)}
           </select>
           <select aria-label="Paper size" value={state.sheetSize} onChange={(e) => apply('config', { sheetSize: e.target.value })}>
-            <option value="5x7">Paper 5×7 in (13×18 cm)</option><option value="4x6">Paper 4×6 in (10×15 cm)</option>
+            <option value="5.5x8">Paper 5.5×8 in (14×20 cm)</option><option value="5x7">Paper 5×7 in (13×18 cm)</option><option value="4x6">Paper 4×6 in (10×15 cm)</option>
           </select>
           <button className="a" disabled={busy} onClick={testPrint}><Printer />Test print</button>
           <div className="row">

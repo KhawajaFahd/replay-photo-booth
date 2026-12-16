@@ -122,7 +122,7 @@ export default function Kiosk() {
   const [screen, setScreen] = useState('welcome');
   const [s, setS] = useState(null);
   const [footer, setFooter] = useState('Replay');
-  const [size, setSize] = useState('5x7');
+  const [size, setSize] = useState('5.5x8');
   const [mono, setMono] = useState(false);
   const [layout, setLayout] = useState(null);
   const [seconds, setSeconds] = useState(10);

@@ -113,7 +113,7 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
 
   // 6 prints three pictures twice, so only three are taken.
   const shots = (layout) => (layout === 6 ? 3 : layout ?? 0);
-  const sheetSize = () => setting('sheet_size', '5x7');
+  const sheetSize = () => setting('sheet_size', '5.5x8');
 
   function view(id) {
     const { s, c } = session(id);
@@ -281,7 +281,7 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
     swipeLock: await swipeLock.isOn(),
   });
   async function configure({ cameraMode: c, printerMode: p, printerName: n, digicamExe, sheetSize: size }) {
-    if (['5x7', '4x6'].includes(size)) setSetting('sheet_size', size);
+    if (['5.5x8', '5x7', '4x6'].includes(size)) setSetting('sheet_size', size);
     if (['sim', 'digicam'].includes(c)) setSetting('camera_mode', c);
     if (['sim', 'windows'].includes(p)) setSetting('printer_mode', p);
     if (n !== undefined) setSetting('printer_name', String(n));

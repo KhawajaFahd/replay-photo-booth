@@ -2,12 +2,12 @@
 import logo from './logo.png';
 
 // Paper sizes in pixels at 300 dpi: [short side, long side].
-export const SIZES = { '5x7': [1500, 2100], '4x6': [1200, 1800] };
+export const SIZES = { '5.5x8': [1650, 2400], '5x7': [1500, 2100], '4x6': [1200, 1800] };
 
 // 1 = one picture (landscape). 3 = three stacked. 6 = the same three twice, to cut down the middle.
 // Each slot is [x, y, width, height, photo number]; margins survive borderless trimming.
-export function layoutFor(layout, size = '5x7') {
-  const [short, long] = SIZES[size] ?? SIZES['5x7'];
+export function layoutFor(layout, size = '5.5x8') {
+  const [short, long] = SIZES[size] ?? SIZES['5.5x8'];
   if (layout === 1) {
     const w = long, h = short, m = 56, brand = 170;
     return { w, h, slots: [[m, m, w - 2 * m, h - 3 * m - brand, 0]], brands: [[m, h - m - brand, w - 2 * m, brand]] };
@@ -95,7 +95,7 @@ export const clearImages = () => images.clear();
 
 // Ruler sheet for the first print: shows how much the printer trims off each edge.
 export function drawTestSheet(size) {
-  const [short, long] = SIZES[size] ?? SIZES['5x7'];
+  const [short, long] = SIZES[size] ?? SIZES['5.5x8'];
   const c = document.createElement('canvas'); c.width = long; c.height = short;
   const x = c.getContext('2d');
   x.fillStyle = '#fff'; x.fillRect(0, 0, long, short);
@@ -105,7 +105,7 @@ export function drawTestSheet(size) {
     x.strokeRect(m + 2, m + 2, long - 4 - 2 * m, short - 4 - 2 * m);
     x.fillText(`${m} px`, 250 + i * 280, m + 20);
   });
-  x.fillStyle = '#4F010E'; x.font = '800 90px Figtree'; x.fillText(`Replay test print ${size ?? '5x7'}`, long / 2, short / 2);
+  x.fillStyle = '#4F010E'; x.font = '800 90px Figtree'; x.fillText(`Replay test print ${size ?? '5.5x8'}`, long / 2, short / 2);
   return c;
 }
 
