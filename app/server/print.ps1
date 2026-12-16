@@ -41,6 +41,10 @@ try {
   $doc.add_PrintPage({
       param($source, $e)
       $page = $e.PageBounds
+      $size = $e.PageSettings.PaperSize
+      $area = $e.PageSettings.PrintableArea
+      # Reported back so a wrong print can be explained. Sizes are in hundredths of an inch.
+      $script:used = "paper '$($size.PaperName)' $($size.Width)x$($size.Height), page $($page.Width)x$($page.Height), printable $([int]$area.Width)x$([int]$area.Height) from $([int]$area.X),$([int]$area.Y)"
       if (($picture.Width -gt $picture.Height) -ne ($page.Width -gt $page.Height)) {
         $picture.RotateFlip([System.Drawing.RotateFlipType]::Rotate90FlipNone)
       }
@@ -60,10 +64,10 @@ try {
   while ((Get-Date) -lt $deadline) {
     Start-Sleep -Seconds 1
     $job = Find-Job
-    if (-not $job) { Write-Output 'OK'; exit 0 }
+    if (-not $job) { Write-Output "OK $script:used"; exit 0 }
     $state = "$($job.JobStatus)"
     if ($state -match 'Error|Offline|PaperOut|Blocked|UserIntervention') { Remove-Job; Fail "Printer problem: $state" }
-    if ($state -match 'Printed|Completed') { Write-Output 'OK'; exit 0 }
+    if ($state -match 'Printed|Completed') { Write-Output "OK $script:used"; exit 0 }
   }
   Remove-Job
   Fail 'Print did not finish in time'

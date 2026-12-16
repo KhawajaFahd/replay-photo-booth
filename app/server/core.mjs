@@ -199,7 +199,7 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
     const job = get('SELECT * FROM jobs WHERE id=?', jobId);
     if (printerMode() === 'windows') {
       run("UPDATE jobs SET status='sent', error=NULL WHERE id=?", jobId);
-      printer.print(join(outbox, job.file), printerName(), `booth-${job.key}`, sheetSize()).then(() => finish(jobId), (e) => { console.error('Print failed:', e.message); finish(jobId, e.message); });
+      printer.print(join(outbox, job.file), printerName(), `booth-${job.key}`, sheetSize()).then((report) => { console.error('Print:', report); finish(jobId); }, (e) => { console.error('Print failed:', e.message); finish(jobId, e.message); });
       return;
     }
     const fail = { offline: 'Printer is off or not on Wi-Fi', nopaper: 'Printer is out of paper' }[sim.printer] ?? (paper() <= 0 ? 'Paper is finished' : null);
@@ -296,8 +296,11 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
     writeFileSync(file, jpeg);
     if (printerMode() !== 'windows') return { message: `Simulated. Saved to ${file}` };
     if (!printerName()) throw new BoothError('Choose a printer first');
-    try { await printer.print(file, printerName(), 'booth-test', sheetSize()); } catch (e) { throw new BoothError(e.message, 502); }
-    return { message: 'Test print sent. Check that nothing important is cut off.' };
+    let report;
+    try { report = await printer.print(file, printerName(), 'booth-test', sheetSize()); } catch (e) { throw new BoothError(e.message, 502); }
+    const used = String(report ?? '').replace(/^OK\s*/, '');
+    console.error('Test print:', used);
+    return { message: `Test print sent. Windows used ${used || 'unknown settings'}.` };
   }
   async function preview() { return cameraMode() === 'digicam' ? nikon.preview() : null; }
   async function stopPreview() { if (cameraMode() === 'digicam') await nikon.stopPreview(); }
