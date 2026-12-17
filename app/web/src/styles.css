@@ -8,7 +8,7 @@ button { cursor: pointer; background: none; touch-action: manipulation; }
 /* Kiosk: fixed 1440x960 canvas, scaled to the screen */
 .viewport { position: fixed; inset: 0; display: grid; place-items: center; overflow: hidden; background: var(--burg); user-select: none; }
 .viewport.deep { background: var(--deep); }
-.stage { width: 1440px; height: 960px; position: absolute; left: calc(50% - 720px); top: calc(50% - 480px); font-size: 28px; }
+.stage { --w: 1440px; --h: 960px; width: var(--w); height: var(--h); position: absolute; left: calc(50% - var(--w) / 2); top: calc(50% - var(--h) / 2); font-size: 28px; }
 .screen { width: 100%; height: 100%; position: relative; }
 h1 { font-size: 56px; font-weight: 800; line-height: 1.15; }
 h2 { font-size: 44px; }
@@ -89,6 +89,30 @@ header h1 svg { vertical-align: -6px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .overlay { position: absolute; inset: -200px; background: #2B0007d9; display: grid; place-items: center; z-index: 5; }
 .panel { background: var(--cream); color: var(--burg); border-radius: 32px; padding: 56px 72px; display: flex; flex-direction: column; align-items: center; gap: 28px; text-align: center; }
+
+/* Tall screen (tablet standing upright): 960x1440 canvas, everything stacked top to bottom */
+.tall header { top: 150px; left: 40px; right: 40px; }
+.tall h1 { font-size: 52px; }
+.tall .welcome img { width: 560px; margin: -80px 0; }
+.tall .split { flex-direction: column; gap: 56px; }
+.tall .col { align-items: center; width: 100%; text-align: center; }
+.tall .cards { top: 270px; left: 100px; right: 100px; bottom: 200px; flex-direction: column; gap: 24px; }
+.tall .card { flex-direction: row; height: auto; gap: 48px; padding: 16px; }
+.tall .card .sheet { max-height: 250px; }
+.tall .card .sheet.tall { height: 250px; }
+.tall .card b { font-size: 34px; }
+.tall .timerrow { top: 300px; }
+.tall .camera aside { left: 40px; right: 40px; top: 1010px; height: 340px; gap: 20px; }
+.tall .camera aside h1 { font-size: 44px; }
+.tall .count { font-size: 360px; }
+.tall .arrange { top: 340px; }
+.tall .arrange .sheet { height: 770px; }
+.tall .main { left: 0; right: 0; bottom: 40px; display: flex; justify-content: center; }
+.tall .actions { left: 0; right: 0; bottom: 176px; justify-content: center; }
+.tall .actions .hint { display: none; }
+.tall .copies.sheet { height: 560px; }
+.tall .staff { padding: 224px 72px; }
+.tall .staff .grid { grid-template-columns: 1fr; }
 
 /* Admin (phone) */
 .admin { min-height: 100vh; max-width: 440px; margin: 0 auto; padding: 20px; background: var(--cream); color: var(--burg); display: flex; flex-direction: column; gap: 14px; }

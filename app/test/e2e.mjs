@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
-const shots = fileURLToPath(new URL('../screenshots', import.meta.url));
+const shots = fileURLToPath(new URL(process.env.TALL === '1' ? '../screenshots/tall' : '../screenshots', import.meta.url));
 mkdirSync(shots, { recursive: true });
 const server = spawn('node', [fileURLToPath(new URL('../server/index.mjs', import.meta.url))], {
   env: { ...process.env, PORT: '4699', BOOTH_DATA: mkdtempSync(join(tmpdir(), 'booth-e2e-')) },
@@ -18,7 +18,8 @@ const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream',
 const errors = [];
 try {
   const phone = await browser.newPage({ viewport: { width: 390, height: 844 } });
-  const kiosk = await browser.newPage({ viewport: { width: 1440, height: 960 } });
+  const tall = process.env.TALL === '1';
+  const kiosk = await browser.newPage({ viewport: tall ? { width: 800, height: 1280 } : { width: 1440, height: 960 } });
   for (const p of [phone, kiosk]) p.on('pageerror', (e) => errors.push(e.message));
   const snap = (p, name) => p.screenshot({ path: `${shots}/${name}.png` });
   const click = (p, name) => p.getByRole('button', { name }).first().click();

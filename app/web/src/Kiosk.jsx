@@ -112,10 +112,11 @@ function NikonPreview({ onFrame }) {
 }
 
 // Largest box of the printed photo's shape inside the 1080x720 preview area.
-function previewBox(layout, size) {
+function previewBox(layout, size, tall) {
   const [, , w, h] = layoutFor(layout, size).slots[0];
-  const k = Math.min(1080 / w, 720 / h);
-  return { width: w * k, height: h * k, left: 40 + (1080 - w * k) / 2, top: 144 + (720 - h * k) / 2 };
+  const [ax, ay, aw, ah] = tall ? [40, 150, 880, 840] : [40, 144, 1080, 720];
+  const k = Math.min(aw / w, ah / h);
+  return { width: w * k, height: h * k, left: ax + (aw - w * k) / 2, top: ay + (ah - h * k) / 2 };
 }
 
 export default function Kiosk() {
@@ -135,6 +136,7 @@ export default function Kiosk() {
   const [confirm, setConfirm] = useState(null);
   const [still, setStill] = useState(false);
   const [scale, setScale] = useState(1);
+  const [tall, setTall] = useState(false);
   const [stream, setStream] = useState(null);
   const [mode, setMode] = useState('sim');
   const [liveReady, setLiveReady] = useState(false);
@@ -148,7 +150,11 @@ export default function Kiosk() {
   const home = useCallback(() => { run.current++; clearImages(); setS(null); setScreen('welcome'); setPicked(null); setConfirm(null); setStill(false); setProblem(null); setMono(false); }, []);
 
   useEffect(() => {
-    const fit = () => setScale(Math.min(innerWidth / 1440, innerHeight / 960));
+    const fit = () => {
+      const t = innerHeight > innerWidth;
+      setTall(t);
+      setScale(t ? Math.min(innerWidth / 960, innerHeight / 1440) : Math.min(innerWidth / 1440, innerHeight / 960));
+    };
     fit(); addEventListener('resize', fit); return () => removeEventListener('resize', fit);
   }, []);
   useEffect(() => { api('kiosk/health').then((h) => { setFooter(h.footer); setMode(h.cameraMode); setSize(h.sheetSize); setAdjust(h.adjust); }).catch(() => {}); }, [screen, staff]);
@@ -280,7 +286,7 @@ export default function Kiosk() {
 
   return (
     <div className={`viewport ${['ready', 'shoot'].includes(screen) ? 'deep' : ''}`}>
-      <div className="stage" style={{ transform: `scale(${scale})` }}>
+      <div className={`stage ${tall ? 'tall' : ''}`} style={{ '--w': tall ? '960px' : '1440px', '--h': tall ? '1440px' : '960px', transform: `scale(${scale})` }}>
         {screen === 'welcome' && (
           <button className="screen welcome" onClick={() => { beep(600, 60); setScreen('code'); }}>
             <img src={logo} alt="Replay" />
@@ -325,7 +331,7 @@ export default function Kiosk() {
           <div className="screen camera">
             {screen === 'ready' ? <Back onClick={() => setScreen(s.slots.some(Boolean) ? 'ready' : 'timer')} />
               : <button className="btn ghost back" onClick={() => setConfirm('stop')}><X size={32} /><span>Stop</span></button>}
-            <div className="preview" style={previewBox(s.layout, size)}>
+            <div className="preview" style={previewBox(s.layout, size, tall)}>
               {mode === 'sim' ? <video ref={video} autoPlay playsInline muted /> : <NikonPreview onFrame={() => setLiveReady(true)} />}
               {shot.frozen && screen === 'shoot' && <img src={shot.frozen} alt="" />}
               {screen === 'shoot' && count !== null && <div className="count">{count}</div>}
