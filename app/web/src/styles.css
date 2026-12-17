@@ -111,7 +111,7 @@ header h1 svg { vertical-align: -6px; }
 .tall .actions { left: 0; right: 0; bottom: 176px; justify-content: center; }
 .tall .actions .hint { display: none; }
 .tall .copies.sheet { height: 560px; }
-.tall .staff { padding: 224px 72px; }
+.tall .staff { padding: 224px 272px; }
 .tall .staff .grid { grid-template-columns: 1fr; }
 
 /* Admin (phone) */
