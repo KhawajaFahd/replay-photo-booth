@@ -21,8 +21,8 @@ const json = async (req) => { const b = await body(req, 10_000); return b.length
 const reply = (res, status, data, headers = {}) => { res.writeHead(status, { 'content-type': 'application/json', ...headers }); res.end(JSON.stringify(data ?? {})); };
 const file = (res, path) => { res.writeHead(200, { 'content-type': TYPES[extname(path)] ?? 'application/octet-stream' }); createReadStream(path).pipe(res); };
 
-export async function startServer({ port = Number(process.env.PORT ?? 4600), dataDir = process.env.BOOTH_DATA ?? join(root, 'data'), onExit, updates } = {}) {
-const booth = createBooth({ dataDir });
+export async function startServer({ port = Number(process.env.PORT ?? 4600), dataDir = process.env.BOOTH_DATA ?? join(root, 'data'), archiveDir, onExit, updates } = {}) {
+const booth = createBooth({ dataDir, archiveDir });
 const tokens = new Set();
 let pinFails = 0, pinLock = 0;
 let lastUsed = Date.now(); // last tap that reached the booth; updates wait for a quiet spell
@@ -84,6 +84,7 @@ const server = createServer(async (req, res) => {
         if (!action) return reply(res, 200, booth.update(id, await json(req)));
         if (action === 'capture') return reply(res, 200, await booth.capture(id, Number(url.searchParams.get('slot')), await body(req)));
         if (action === 'useOld') return reply(res, 200, booth.useOld(id, (await json(req)).slot));
+        if (action === 'retakeAll') return reply(res, 200, booth.retakeAll(id));
         if (action === 'newPhotos') return reply(res, 200, booth.newPhotos(id));
         if (action === 'print') return reply(res, 200, booth.print(id, url.searchParams.get('key'), await body(req)));
       }

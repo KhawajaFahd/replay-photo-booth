@@ -11,9 +11,21 @@ export class BoothError extends Error {
 }
 
 export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 3000, captureTimeoutMs = 10_000,
-  platform = process.platform, printer = windowsPrinter, cameraOptions = {} }) {
+  platform = process.platform, printer = windowsPrinter, cameraOptions = {}, archiveDir = null }) {
   const photos = join(dataDir, 'photos'), outbox = join(dataDir, 'outbox');
   mkdirSync(photos, { recursive: true }); mkdirSync(outbox, { recursive: true });
+  // Every photo and print is also kept in archiveDir/Photos and /Prints, one folder per day. Never deleted by the booth.
+  function keep(kind, label, jpeg) {
+    if (!archiveDir) return;
+    try {
+      const d = new Date(now()), p2 = (n) => String(n).padStart(2, '0');
+      const dir = join(archiveDir, kind, `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`);
+      mkdirSync(dir, { recursive: true });
+      const path = join(dir, `${p2(d.getHours())}-${p2(d.getMinutes())}-${p2(d.getSeconds())}_${label}.jpg`);
+      writeFileSync(path, jpeg);
+      console.error(`Saved ${kind.toLowerCase()}: ${path}`);
+    } catch (e) { console.error(`Could not save a copy in ${kind}:`, e.message); }
+  }
   const db = new DatabaseSync(join(dataDir, 'booth.db'));
   db.exec(`
     CREATE TABLE IF NOT EXISTS codes(id INTEGER PRIMARY KEY, code TEXT UNIQUE, created_at INT, activate_by INT,
@@ -170,7 +182,7 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
   }
 
   async function capture(id, slot, jpeg) {
-    const { s } = session(id);
+    const { s, c } = session(id);
     if (!(slot >= 0 && slot < shots(s.layout))) throw new BoothError('bad slot');
     const before = all('SELECT * FROM shots WHERE session_id=? AND round=? AND slot=?', s.id, s.round, slot);
     if (before.length && (before.length > 1 || s.retakes >= 2)) throw new BoothError('no retakes left', 403);
@@ -185,6 +197,7 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
     if (!jpeg?.length || jpeg[0] !== 0xff || jpeg[1] !== 0xd8) throw new BoothError('not a photo');
     const file = `${randomUUID()}.jpg`;
     writeFileSync(join(photos, file), jpeg);
+    keep('Photos', `code${c.code}_photo${slot + 1}${before.length ? '_retake' : ''}`, jpeg);
     if (before.length) {
       run('UPDATE shots SET chosen=0 WHERE session_id=? AND round=? AND slot=?', s.id, s.round, slot);
       run('UPDATE sessions SET retakes=retakes+1 WHERE id=?', s.id);
@@ -198,6 +211,15 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
     const rows = all('SELECT id, chosen FROM shots WHERE session_id=? AND round=? AND slot=?', s.id, s.round, slot);
     if (rows.length < 2) throw new BoothError('no old photo');
     for (const r of rows) run('UPDATE shots SET chosen=? WHERE id=?', r.chosen ? 0 : 1, r.id);
+    return view(id);
+  }
+
+  // Retake every photo with the same layout and timer. Uses up the session's retakes.
+  function retakeAll(id) {
+    const { s } = session(id);
+    if (!s.layout) throw new BoothError('no layout');
+    if (s.retakes >= 2) throw new BoothError('no retakes left', 403);
+    run('UPDATE sessions SET round=round+1, slot_order=NULL, retakes=2 WHERE id=?', s.id);
     return view(id);
   }
 
@@ -236,6 +258,7 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
     if (!jpeg?.length || jpeg[0] !== 0xff || jpeg[1] !== 0xd8) throw new BoothError('not a photo');
     const file = `${randomUUID()}.jpg`;
     writeFileSync(join(outbox, file), jpeg);
+    keep('Prints', `code${c.code}_print`, jpeg);
     const jobId = run("INSERT INTO jobs(session_id, key, file, status, created_at) VALUES(?,?,?,'reserved',?)", s.id, key, file, now()).lastInsertRowid;
     send(Number(jobId));
     return view(id);
@@ -331,6 +354,6 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
     await watchCamera();
   }
 
-  return { lockSwipes, newBatch, cancelUnsold, config, configure, testPrint, preview, stopPreview, restartCamera, startCamera, watchCamera, setPin, photos, firstPin, health, enter, view, update, capture, useOld, newPhotos, print, checkPin, adminState, newCode,
+  return { lockSwipes, newBatch, cancelUnsold, config, configure, testPrint, preview, stopPreview, restartCamera, startCamera, watchCamera, setPin, photos, firstPin, health, enter, view, update, capture, useOld, retakeAll, newPhotos, print, checkPin, adminState, newCode,
     addPrint, cancelCode, cancelJob, printAgain, settings, simulate, purge, close: () => db.close() };
 }

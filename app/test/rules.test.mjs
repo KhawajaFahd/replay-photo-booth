@@ -135,3 +135,27 @@ test('the owner code never expires and starts a fresh visit each time', () => {
   booth.settings({ ownerCode: '' });
   assert.throws(() => booth.enter('246810'), reason('bad'));
 });
+
+test('retake all starts the photos again once, keeping the layout', async () => {
+  const { booth } = make();
+  const code = booth.newCode({ prints: 1 }).code;
+  const id = await shoot(booth, code, 3);
+  const v = booth.retakeAll(id);
+  assert.equal(v.layout, 3);
+  assert.ok(v.slots.every((x) => x === null));
+  assert.throws(() => booth.retakeAll(id), reason('no retakes left'));
+  for (let i = 0; i < 3; i++) await booth.capture(id, i, jpg);
+  assert.ok(booth.view(id).slots.every(Boolean));
+});
+
+test('every photo and print is also saved in the archive folder', async () => {
+  const { readdirSync } = await import('node:fs');
+  const archiveDir = mkdtempSync(join(tmpdir(), 'archive-'));
+  const booth = createBooth({ platform: 'darwin', dataDir: mkdtempSync(join(tmpdir(), 'booth-')), printDelayMs: 5, captureTimeoutMs: 5, archiveDir });
+  const code = booth.newCode({ prints: 1 }).code;
+  const id = await shoot(booth, code, 3);
+  booth.print(id, 'k1', jpg);
+  const count = (kind) => readdirSync(join(archiveDir, kind)).flatMap((d) => readdirSync(join(archiveDir, kind, d))).length;
+  assert.equal(count('Photos'), 3);
+  assert.equal(count('Prints'), 1);
+});

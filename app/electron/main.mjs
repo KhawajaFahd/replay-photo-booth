@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, powerSaveBlocker, session } from 'electron';
 import { randomInt } from 'node:crypto';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { format } from 'node:util';
 import { startServer } from '../server/index.mjs';
@@ -13,14 +13,17 @@ app.commandLine.appendSwitch('disable-pinch');
 if (!app.requestSingleInstanceLock()) app.quit();
 else app.whenReady().then(async () => {
   // Errors go to a file that can be sent for troubleshooting.
-  const log = join(app.getPath('userData'), 'booth.log');
+  // Photos, prints and the log live in Documents\Replay Photo Booth so staff can find them.
+  let archive = join(app.getPath('userData'), 'archive');
+  try { archive = join(app.getPath('documents'), 'Replay Photo Booth'); mkdirSync(join(archive, 'Logs'), { recursive: true }); } catch { archive = join(app.getPath('userData'), 'archive'); mkdirSync(join(archive, 'Logs'), { recursive: true }); }
+  const log = join(archive, 'Logs', 'booth.log');
   const write = (...a) => { try { appendFileSync(log, `${new Date().toISOString()} ${format(...a)}\n`); } catch { /* disk full */ } };
   console.error = write;
   write('Booth started', app.getVersion());
 
   let booth, port, adminUrl, idleFor, updates;
   try {
-    ({ booth, port, adminUrl, idleFor } = await startServer({ dataDir: app.getPath('userData'), onExit: () => app.quit(), updates: () => updates }));
+    ({ booth, port, adminUrl, idleFor } = await startServer({ dataDir: app.getPath('userData'), archiveDir: archive, onExit: () => app.quit(), updates: () => updates }));
   } catch (e) {
     dialog.showErrorBox('The booth could not start', e.message);
     return app.quit();

@@ -59,10 +59,14 @@ try {
   await click(kiosk, 'Next');
   await kiosk.waitForTimeout(800);
   await snap(kiosk, '04-ready');
+  await click(kiosk, 'Darker');
+  await kiosk.getByText('90%').waitFor();
+  await snap(kiosk, '04b-darker');
   await click(kiosk, 'Start');
   await kiosk.waitForTimeout(2500);
   await snap(kiosk, '05-countdown');
   await kiosk.getByText('Tap a photo to retake or move it').waitFor({ timeout: 60_000 });
+  await snap(kiosk, '06a-arrange-buttons');
   await click(kiosk, 'Photo 1');
   await kiosk.waitForTimeout(500);
   await snap(kiosk, '06-arrange');
@@ -71,7 +75,7 @@ try {
   await kiosk.waitForTimeout(500);
   await snap(kiosk, '06b-black-white');
   await click(kiosk, /^Print$/);
-  await click(kiosk, /^Print$/);
+  await kiosk.locator('.overlay').getByRole('button', { name: /^Print$/ }).click(); // one print only, no copies screen
   await kiosk.getByText('Your print is coming out').waitFor();
   await snap(kiosk, '07-done');
   await click(kiosk, 'Finish');

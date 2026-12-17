@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, BellRing, Camera, CameraOff, Check, ChevronDown, Contrast, ChevronUp, CircleAlert, CircleCheck, Delete, Hand, Images, LoaderCircle, LogOut, Minus, Plus, Printer, RotateCcw, Ticket, Timer, TriangleAlert, Undo2, X } from 'lucide-react';
+import { ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, BellRing, Camera, CameraOff, Check, ChevronDown, Contrast, ChevronUp, CircleAlert, CircleCheck, Delete, Hand, Images, LoaderCircle, LogOut, Minus, Plus, Printer, RotateCcw, Sun, Ticket, Timer, TriangleAlert, Undo2, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api.js';
 import logo from './logo.png';
@@ -21,6 +21,14 @@ const Btn = ({ icon: Icon, children, kind = 'primary', ...p }) => (
   <button className={`btn ${kind}`} {...p}>{Icon && <Icon size={36} />}{children && <span>{children}</span>}</button>
 );
 const Back = ({ onClick }) => <button className="btn ghost back" onClick={onClick}><ArrowLeft size={32} /><span>Back</span></button>;
+
+// Back arrow plus a cross that goes to the home page.
+const Nav = ({ onBack, onHome }) => (
+  <div className="nav">
+    <button className="btn ghost back" onClick={onBack}><ArrowLeft size={32} /><span>Back</span></button>
+    <button className="btn ghost back" aria-label="Home" onClick={onHome}><X size={36} /></button>
+  </div>
+);
 
 const NAMES = { 1: '1 photo', 3: '3 photos', 6: '6 photos (3 twice)' };
 
@@ -92,7 +100,7 @@ function Wheel({ value, onChange }) {
 }
 
 // Live view from the Nikon: one JPEG at a time, as fast as they arrive.
-function NikonPreview({ onFrame }) {
+function NikonPreview({ onFrame, light }) {
   const [n, setN] = useState(0);
   const [frozen, setFrozen] = useState(true);
   const last = useRef(0);
@@ -104,7 +112,7 @@ function NikonPreview({ onFrame }) {
   }, []);
   return (
     <>
-      <img className="live" alt="" src={`/api/kiosk/preview.jpg?n=${n}`}
+      <img className="live" alt="" style={{ filter: `brightness(${light})` }} src={`/api/kiosk/preview.jpg?n=${n}`}
         onLoad={() => { last.current = Date.now(); setFrozen(false); onFrame(); next(70); }} onError={() => next(500)} />
       {frozen && <div className="reconnect">Reconnecting camera...</div>}
     </>
@@ -131,7 +139,7 @@ export default function Kiosk() {
   const [count, setCount] = useState(null);
   const [shot, setShot] = useState({ n: 1, message: '', frozen: null });
   const [picked, setPicked] = useState(null);
-  const [copies, setCopies] = useState(1);
+  const [light, setLight] = useState(() => Number(localStorage.getItem('booth_light')) || 1); // live preview brightness only
   const [problem, setProblem] = useState(null);
   const [confirm, setConfirm] = useState(null);
   const [still, setStill] = useState(false);
@@ -146,6 +154,8 @@ export default function Kiosk() {
   const run = useRef(0); // bumping this cancels a countdown in progress
   const sheet = useRef(null);
   const video = useRef(null);
+
+  const dim = (step) => setLight((v) => { const n = Math.min(1.3, Math.max(0.3, Math.round((v + step) * 10) / 10)); localStorage.setItem('booth_light', n); return n; });
 
   const home = useCallback(() => { run.current++; clearImages(); setS(null); setScreen('welcome'); setPicked(null); setConfirm(null); setStill(false); setProblem(null); setMono(false); }, []);
 
@@ -184,7 +194,7 @@ export default function Kiosk() {
   }
 
   // Walk-away guard. Never runs during a countdown or a print.
-  const idleMs = { code: 45e3, layout: 45e3, timer: 45e3, ready: 90e3, arrange: 90e3, copies: 90e3 }[screen];
+  const idleMs = { code: 45e3, layout: 45e3, timer: 45e3, ready: 90e3, arrange: 90e3 }[screen];
   useEffect(() => {
     if (!idleMs) return;
     let t = setTimeout(() => setStill(true), idleMs);
@@ -317,7 +327,7 @@ export default function Kiosk() {
 
         {screen === 'timer' && s && (
           <div className="screen">
-            <Back onClick={() => setScreen('layout')} />
+            <Nav onBack={() => setScreen('layout')} onHome={() => setConfirm('home')} />
             <header><h1><Timer size={52} /> Seconds before each photo</h1></header>
             <div className="timerrow">
               <Wheel value={seconds} onChange={setSeconds} />
@@ -329,12 +339,19 @@ export default function Kiosk() {
 
         {needCamera && s && (
           <div className="screen camera">
-            {screen === 'ready' ? <Back onClick={() => setScreen(s.slots.some(Boolean) ? 'ready' : 'timer')} />
+            {screen === 'ready' ? <Nav onBack={() => setScreen(s.slots.every(Boolean) ? 'arrange' : 'timer')} onHome={() => setConfirm('home')} />
               : <button className="btn ghost back" onClick={() => setConfirm('stop')}><X size={32} /><span>Stop</span></button>}
             <div className="preview" style={previewBox(s.layout, size, tall)}>
-              {mode === 'sim' ? <video ref={video} autoPlay playsInline muted /> : <NikonPreview onFrame={() => setLiveReady(true)} />}
+              {mode === 'sim' ? <video ref={video} style={{ filter: `brightness(${light})` }} autoPlay playsInline muted /> : <NikonPreview light={light} onFrame={() => setLiveReady(true)} />}
               {shot.frozen && screen === 'shoot' && <img src={shot.frozen} alt="" />}
               {screen === 'shoot' && count !== null && <div className="count">{count}</div>}
+              {screen === 'ready' && (
+                <div className="bright">
+                  <button aria-label="Darker" onClick={() => dim(-0.1)}><Minus size={40} /></button>
+                  <Sun size={44} /><span>{Math.round(light * 100)}%</span>
+                  <button aria-label="Brighter" onClick={() => dim(0.1)}><Plus size={40} /></button>
+                </div>
+              )}
             </div>
             <aside>
               {screen === 'ready' ? (
@@ -357,6 +374,7 @@ export default function Kiosk() {
 
         {screen === 'arrange' && s?.layout && (
           <div className="screen">
+            <Nav onBack={() => setConfirm('layout')} onHome={() => setConfirm('home')} />
             <header>
               <h1>{picked === null ? 'Tap a photo to retake or move it' : s.slots.length > 1 ? 'Now tap another to swap' : 'Retake this photo?'}</h1>
               <p>{s.printsLeft} {s.printsLeft === 1 ? 'print' : 'prints'} left on your code</p>
@@ -364,7 +382,10 @@ export default function Kiosk() {
             <div className="arrange"><Sheet layout={s.layout} photos={printPhotos} footer={footer} size={size} mono={mono} onPick={tap} picked={picked} /></div>
             <div className="actions">
               {!pickedSlot && (
-                <Btn kind="secondary" icon={Contrast} onClick={() => setMono(!mono)}>{mono ? 'Colour' : 'Black & white'}</Btn>
+                <>
+                  <Btn kind="secondary" icon={Contrast} onClick={() => setMono(!mono)}>{mono ? 'Colour' : 'Black & white'}</Btn>
+                  <Btn kind="secondary" icon={RotateCcw} disabled={!s.retakesLeft} onClick={() => act('/retakeAll', {}).then(() => shootAll()).catch(fail)}>Retake all</Btn>
+                </>
               )}
               {pickedSlot && (
                 <>
@@ -377,24 +398,7 @@ export default function Kiosk() {
               )}
             </div>
             <div className="main">
-              <Btn icon={Printer} disabled={!s.printsLeft} onClick={() => (s.printsLeft > 1 ? (setCopies(1), setScreen('copies')) : setConfirm('print'))}>Print</Btn>
-            </div>
-          </div>
-        )}
-
-        {screen === 'copies' && s && (
-          <div className="screen split">
-            <Back onClick={() => setScreen('arrange')} />
-            <Sheet layout={s.layout} photos={printPhotos} footer={footer} size={size} mono={mono} className="copies" />
-            <div className="col">
-              <h1>How many copies?</h1>
-              <p>{s.printsLeft} left on your code</p>
-              <div className="stepper">
-                <button aria-label="Fewer" onClick={() => setCopies(Math.max(1, copies - 1))}><Minus size={40} /></button>
-                <b>{copies}</b>
-                <button aria-label="More" onClick={() => setCopies(Math.min(s.printsLeft, copies + 1))}><Plus size={40} /></button>
-              </div>
-              <Btn icon={Printer} onClick={() => print(copies)}>Print</Btn>
+              <Btn icon={Printer} disabled={!s.printsLeft} onClick={() => setConfirm('print')}>Print</Btn>
             </div>
           </div>
         )}
@@ -444,12 +448,16 @@ export default function Kiosk() {
         {confirm && (
           <div className="overlay">
             <div className="panel">
-              <h1>{confirm === 'print' ? 'Print now?' : 'Stop taking photos?'}</h1>
-              <Btn kind="dark" icon={confirm === 'print' ? Printer : X} onClick={() => {
+              <h1>{{ print: 'Print now?', stop: 'Stop taking photos?', home: 'Go to the start page?', layout: 'Choose a different layout?' }[confirm]}</h1>
+              {confirm === 'home' && <p>Your code stays valid. Enter it again to carry on.</p>}
+              {confirm === 'layout' && <p>Your photos will be thrown away and you take them again.</p>}
+              <Btn kind="dark" icon={{ print: Printer, stop: X, home: LogOut, layout: ArrowLeft }[confirm]} onClick={() => {
                 setConfirm(null);
                 if (confirm === 'print') print(1);
+                else if (confirm === 'home') home();
+                else if (confirm === 'layout') act('/newPhotos', {}).then((n) => { setLayout(null); setPicked(null); setS(n); setScreen('layout'); }).catch(fail);
                 else { run.current++; setCount(null); setShot({ n: 1, message: '', frozen: null }); setScreen('ready'); }
-              }}>{confirm === 'print' ? 'Print' : 'Stop'}</Btn>
+              }}>{{ print: 'Print', stop: 'Stop', home: 'Go to start', layout: 'Choose layout' }[confirm]}</Btn>
               <Btn kind="quiet" onClick={() => setConfirm(null)}>Go back</Btn>
             </div>
           </div>

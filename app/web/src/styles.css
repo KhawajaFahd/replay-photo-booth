@@ -22,6 +22,12 @@ header h1 svg { vertical-align: -6px; }
 .btn.ghost { border: 3px solid var(--latte); color: var(--cream); }
 .btn:disabled { background: #D9CCC0; color: #5E4A4C; }
 .back { position: absolute; top: 32px; left: 40px; min-height: 80px; z-index: 2; font-size: 28px; padding: 0 28px; }
+.nav { position: absolute; top: 32px; left: 40px; display: flex; gap: 16px; z-index: 2; }
+.nav .back { position: static; min-width: 80px; }
+.nav + header { top: 130px; }
+.bright { position: absolute; left: 0; right: 0; bottom: 20px; margin: auto; width: max-content; display: flex; align-items: center; gap: 20px; padding: 10px 14px; border-radius: 28px; background: #000a; font-weight: 800; font-size: 34px; z-index: 2; }
+.bright button { width: 96px; height: 96px; border-radius: 20px; background: var(--light); display: grid; place-items: center; }
+.bright span { width: 100px; text-align: center; }
 .main { position: absolute; right: 48px; bottom: 40px; }
 .main .btn { width: 440px; min-height: 112px; }
 
@@ -41,7 +47,7 @@ header h1 svg { vertical-align: -6px; }
 .keys button { background: var(--light); border-radius: 20px; font-size: 48px; font-weight: 600; display: grid; place-items: center; }
 .keys button:active { background: var(--cream); color: var(--burg); }
 
-.cards { position: absolute; top: 230px; left: 72px; right: 72px; display: flex; gap: 24px; }
+.cards { position: absolute; top: 250px; left: 72px; right: 72px; display: flex; gap: 24px; }
 .card { flex: 1; height: 440px; background: var(--cream); color: var(--burg); border-radius: 28px; padding: 20px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; border: 8px solid transparent; }
 .card.on { border-color: var(--amber); box-shadow: 0 0 0 4px var(--deep); }
 .card .sheet { max-width: 100%; max-height: 270px; box-shadow: 0 4px 18px #0004; }
@@ -53,7 +59,7 @@ header h1 svg { vertical-align: -6px; }
 .hit { position: absolute; border: 6px solid transparent; }
 .hit.picked { border-color: var(--amber); box-shadow: 0 0 0 4px var(--deep), inset 0 0 0 4px var(--deep); }
 
-.timerrow { position: absolute; top: 160px; left: 0; right: 0; display: flex; justify-content: center; gap: 80px; align-items: center; }
+.timerrow { position: absolute; top: 230px; left: 0; right: 0; display: flex; justify-content: center; gap: 80px; align-items: center; }
 .wheelbox { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 360px; }
 .wheelbox .btn { min-height: 80px; width: 160px; }
 .wheel { height: 480px; width: 360px; overflow-y: scroll; scroll-snap-type: y mandatory; background: var(--deep); border-radius: 28px; scrollbar-width: none; }
@@ -73,15 +79,11 @@ header h1 svg { vertical-align: -6px; }
 .camera aside .btn { width: 100%; min-height: 112px; }
 .latte { color: var(--latte); }
 
-.arrange { position: absolute; top: 200px; left: 0; right: 0; display: flex; justify-content: center; }
-.arrange .sheet { height: 580px; box-shadow: 0 10px 40px #0006; }
+.arrange { position: absolute; top: 260px; left: 0; right: 0; display: flex; justify-content: center; }
+.arrange .sheet { height: 520px; box-shadow: 0 10px 40px #0006; }
 .actions { position: absolute; left: 48px; bottom: 40px; display: flex; gap: 16px; align-items: center; min-height: 112px; }
 .hint { display: flex; gap: 10px; align-items: center; color: var(--latte); font-size: 26px; }
 
-.copies.sheet { height: 600px; max-width: 700px; }
-.stepper { display: flex; align-items: center; gap: 32px; }
-.stepper button { width: 96px; height: 96px; border-radius: 20px; background: var(--light); display: grid; place-items: center; }
-.stepper b { font-size: 96px; width: 100px; text-align: center; }
 
 .center { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 32px; }
 .center > .btn { width: 440px; }
@@ -110,7 +112,6 @@ header h1 svg { vertical-align: -6px; }
 .tall .main { left: 0; right: 0; bottom: 40px; display: flex; justify-content: center; }
 .tall .actions { left: 0; right: 0; bottom: 176px; justify-content: center; }
 .tall .actions .hint { display: none; }
-.tall .copies.sheet { height: 560px; }
 .tall .staff { padding: 224px 272px; }
 .tall .staff .grid { grid-template-columns: 1fr; }
 
