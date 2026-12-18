@@ -29,7 +29,7 @@ after(() => { server.closeAllConnections(); server.close(); });
 async function make(printer = { list: async () => [], print: async () => {} }) {
   // A folder with spaces, like the real Windows data folder.
   const dataDir = mkdtempSync(join(tmpdir(), 'replay photo booth '));
-  const booth = createBooth({ dataDir, platform: 'win32', printer, captureTimeoutMs: 300, cameraOptions: { url: () => `http://localhost:${server.address().port}`, settleMs: 5, fileWaitMs: 1500 } });
+  const booth = createBooth({ dataDir, platform: 'win32', printer, captureTimeoutMs: 300, cameraOptions: { url: () => `http://localhost:${server.address().port}`, settleMs: 5, liveOffMs: 0, retryMs: 0, resumeMs: 0, fileWaitMs: 1500 } });
   await booth.watchCamera();
   return booth;
 }
@@ -102,9 +102,28 @@ test('a temporary photo that cannot be deleted does not fail the shot', async ()
     c.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK');
   }));
   await new Promise((ok) => server.listen(0, ok));
-  const camera = digicam({ dir, url: () => `http://localhost:${server.address().port}`, settleMs: 0 });
+  const camera = digicam({ dir, url: () => `http://localhost:${server.address().port}`, settleMs: 0, liveOffMs: 0, retryMs: 0, resumeMs: 0 });
   const jpeg = await camera.capture();
   chmodSync(dir, 0o755);
   server.close();
+  assert.equal(jpeg.length, 3);
+});
+
+test('a refused shutter is tried once more before giving up', async () => {
+  const dir = join(mkdtempSync(join(tmpdir(), 'booth ')), 'incoming');
+  let calls = 0;
+  const server = createTcp((c) => c.once('data', (d) => {
+    const target = new URL(String(d).split(' ')[1], 'http://x').searchParams.get('param1');
+    if (!target) return c.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK');
+    calls++;
+    if (calls === 1) return c.end('HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nrefuse');
+    writeFileSync(`${target}.jpg`, Buffer.from([0xff, 0xd8, 1]));
+    c.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK');
+  }));
+  await new Promise((ok) => server.listen(0, ok));
+  const camera = digicam({ dir, url: () => `http://localhost:${server.address().port}`, settleMs: 0, liveOffMs: 0, retryMs: 0, resumeMs: 0 });
+  const jpeg = await camera.capture();
+  server.close();
+  assert.equal(calls, 2);
   assert.equal(jpeg.length, 3);
 });

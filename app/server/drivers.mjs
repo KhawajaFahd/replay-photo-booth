@@ -38,7 +38,7 @@ export function looseGet(address, ms) {
   });
 }
 
-export function digicam({ url = () => 'http://localhost:5513', exe = () => DIGICAM_EXE, dir, timeoutMs = 10_000, fileWaitMs = 8000, settleMs = 500 }) {
+export function digicam({ url = () => 'http://localhost:5513', exe = () => DIGICAM_EXE, dir, timeoutMs = 10_000, fileWaitMs = 8000, settleMs = 500, liveOffMs = 2000, retryMs = 2000, resumeMs = 2000 }) {
   // Windows refuses to delete a file digiCamControl still has open. That must never fail a
   // shot or stop the booth: leftovers are cleared on a later shot or the next start.
   const discard = (path) => { try { rmSync(path, { recursive: true, force: true }); } catch { /* still open */ } };
@@ -120,18 +120,24 @@ export function digicam({ url = () => 'http://localhost:5513', exe = () => DIGIC
     if (busy) throw new Error('busy');
     busy = true;
     try {
-      await stopPreview(); await sleep(settleMs);
+      // The camera needs a moment to leave live view before it will fire.
+      await stopPreview(); await sleep(Math.max(settleMs, liveOffMs));
       const name = randomUUID();
       let answer;
-      try { answer = await call({ slc: 'capturenoaf', param1: join(dir, name), param2: '' }, timeoutMs); }
-      catch (e) { console.error('Camera did not answer the capture:', e.message); await restart(); return null; }
-      if (answer !== 'OK') { console.error('digiCamControl:', answer); return null; }
+      for (let attempt = 0; ; attempt++) {
+        try { answer = await call({ slc: 'capturenoaf', param1: join(dir, name), param2: '' }, timeoutMs); }
+        catch (e) { console.error('Camera did not answer the capture:', e.message); await restart(); return null; }
+        if (answer === 'OK') break;
+        console.error('digiCamControl:', answer);
+        if (attempt) return null;
+        await sleep(retryMs); // refused (still busy): wait and try once more
+      }
       const file = await waitForFile(name);
       if (!file) { console.error('No photo file arrived. Camera software said OK.'); await restart(); return null; }
       const jpeg = readFileSync(file);
       for (const f of readdirSync(dir)) discard(join(dir, f));
       return jpeg;
-    } finally { busy = false; }
+    } finally { busy = false; askedAt = Date.now() + resumeMs; } // give the camera time before live view starts again
   }
 
   return { connected, running, launch, restart, preview, stopPreview, capture };
