@@ -421,7 +421,6 @@ export default function Kiosk() {
               <CircleCheck size={140} />
               <h1>Your print is coming out</h1>
               <p>Please wait about a minute. The printer takes 30 to 60 seconds to print your picture.</p>
-              {s.printsLeft > 0 && <Btn kind="dark" icon={Images} onClick={() => setScreen('again')}>Take more photos</Btn>}
               <Btn kind="dark" icon={LogOut} onClick={home}>Finish</Btn>
             </div>
           </div>
