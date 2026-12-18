@@ -48,11 +48,7 @@ try {
   await snap(kiosk, '01-welcome');
   await kiosk.locator('.welcome').click();
   for (const d of code) await kiosk.locator('.keys button', { hasText: d }).click();
-  await kiosk.getByText('Pick your print').waitFor();
-  await kiosk.locator('.card').first().click(); // the only layout
-  await kiosk.waitForTimeout(500);
-  await snap(kiosk, '02-layout');
-  await click(kiosk, 'Next');
+  await kiosk.getByText('Seconds before each photo').waitFor(); // no layout choice: straight to the timer
   await click(kiosk, '5 s');
   await kiosk.waitForTimeout(300);
   await snap(kiosk, '03-timer');
@@ -88,8 +84,6 @@ try {
   const second = await makeCode(1);
   await kiosk.locator('.welcome').click();
   for (const d of second) await kiosk.locator('.keys button', { hasText: d }).click();
-  await kiosk.locator('.card').first().click();
-  await click(kiosk, 'Next');
   await click(kiosk, '5 s');
   await click(kiosk, 'Next');
   await kiosk.waitForTimeout(800);
@@ -137,8 +131,6 @@ try {
     const third = await makeCode(1);
     await kiosk.locator('.welcome').click();
     for (const d of third) await kiosk.locator('.keys button', { hasText: d }).click();
-    await kiosk.locator('.card').first().click();
-    await click(kiosk, 'Next');
     await click(kiosk, '5 s');
     await click(kiosk, 'Next');
     await kiosk.locator('img.live').waitFor();

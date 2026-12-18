@@ -221,8 +221,14 @@ export default function Kiosk() {
     hold.current = setTimeout(() => setStaff(true), 3000);
   }
 
+  // One photo only: no layout choice, straight to the timer.
+  function single(v) {
+    api(`kiosk/session/${v.id}`, { layout: 1 }).then((n) => { setS(n); setLayout(1); setScreen('timer'); }).catch(fail);
+  }
+
   function entered(next) {
     setS(next); setSeconds(next.countdown); setLayout(next.layout ?? 1);
+    if (next.resume === 'layout') return single(next);
     setScreen({ layout: 'layout', ready: 'ready', arrange: 'arrange', printed: 'again' }[next.resume]);
   }
 
@@ -330,7 +336,7 @@ export default function Kiosk() {
 
         {screen === 'timer' && s && (
           <div className="screen">
-            <Nav onBack={() => setScreen('layout')} onHome={() => setConfirm('home')} />
+            <Nav onBack={home} onHome={() => setConfirm('home')} />
             <header><h1><Timer size={52} /> Seconds before each photo</h1></header>
             <div className="timerrow">
               <Wheel value={seconds} onChange={setSeconds} />
@@ -412,7 +418,7 @@ export default function Kiosk() {
             <h1>Welcome back</h1>
             <p>You have {s.printsLeft} {s.printsLeft === 1 ? 'print' : 'prints'} left</p>
             <Btn icon={Images} onClick={() => setScreen('arrange')}>Same photos</Btn>
-            <Btn kind="secondary" icon={Camera} onClick={() => act('/newPhotos', {}).then((n) => { setLayout(1); setS(n); setScreen('layout'); }).catch(fail)}>New photos</Btn>
+            <Btn kind="secondary" icon={Camera} onClick={() => act('/newPhotos', {}).then(single).catch(fail)}>New photos</Btn>
           </div>
         )}
 
@@ -459,7 +465,7 @@ export default function Kiosk() {
                 setConfirm(null);
                 if (confirm === 'print') print(1);
                 else if (confirm === 'home') home();
-                else if (confirm === 'layout') act('/newPhotos', {}).then((n) => { setLayout(1); setPicked(null); setS(n); setScreen('layout'); }).catch(fail);
+                else if (confirm === 'layout') act('/newPhotos', {}).then((n) => { setPicked(null); single(n); }).catch(fail);
                 else { run.current++; setCount(null); setShot({ n: 1, message: '', frozen: null }); setScreen('ready'); }
               }}>{{ print: 'Print', stop: 'Stop', home: 'Go to start', layout: 'Choose layout' }[confirm]}</Btn>
               <Btn kind="quiet" onClick={() => setConfirm(null)}>Go back</Btn>
