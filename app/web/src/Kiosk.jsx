@@ -344,6 +344,7 @@ export default function Kiosk() {
             <div className="preview" style={previewBox(s.layout, size, tall)}>
               {mode === 'sim' ? <video ref={video} style={{ filter: `brightness(${light})` }} autoPlay playsInline muted /> : <NikonPreview light={light} onFrame={() => setLiveReady(true)} />}
               {shot.frozen && screen === 'shoot' && <img src={shot.frozen} alt="" />}
+              {!shot.frozen && <div className="note">Just a preview. You look much better in the real photo!</div>}
               {screen === 'shoot' && count !== null && <div className="count">{count}</div>}
               {screen === 'ready' && (
                 <div className="bright">
@@ -357,7 +358,7 @@ export default function Kiosk() {
               {screen === 'ready' ? (
                 <>
                   <h1>Get in the frame</h1>
-                  <p>{s.slots.length} {s.slots.length === 1 ? 'photo' : 'photos'}, {seconds} seconds each</p>
+                  <p>{s.slots.length} {s.slots.length === 1 ? 'photo' : 'photos'}, {seconds} {seconds === 1 ? 'second' : 'seconds'} each</p>
                   {seconds < 5 && <p>First photo gives you 5 seconds</p>}
                   <Btn icon={Camera} disabled={mode === 'sim' ? !stream : !liveReady} onClick={() => shootAll()}>Start</Btn>
                 </>
@@ -419,6 +420,7 @@ export default function Kiosk() {
             <div className="panel">
               <CircleCheck size={140} />
               <h1>Your print is coming out</h1>
+              <p>Please wait about a minute. The printer takes 30 to 60 seconds to print your picture.</p>
               {s.printsLeft > 0 && <Btn kind="dark" icon={Images} onClick={() => setScreen('again')}>Take more photos</Btn>}
               <Btn kind="dark" icon={LogOut} onClick={home}>Finish</Btn>
             </div>
