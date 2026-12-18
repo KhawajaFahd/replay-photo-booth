@@ -49,7 +49,7 @@ try {
   await kiosk.locator('.welcome').click();
   for (const d of code) await kiosk.locator('.keys button', { hasText: d }).click();
   await kiosk.getByText('Pick your print').waitFor();
-  await kiosk.locator('.card').nth(2).click(); // six photos
+  await kiosk.locator('.card').first().click(); // the only layout
   await kiosk.waitForTimeout(500);
   await snap(kiosk, '02-layout');
   await click(kiosk, 'Next');
@@ -70,7 +70,7 @@ try {
   await click(kiosk, 'Photo 1');
   await kiosk.waitForTimeout(500);
   await snap(kiosk, '06-arrange');
-  await click(kiosk, 'Photo 2');
+  await click(kiosk, 'Photo 1'); // tap again to deselect (single photo: nothing to swap)
   await click(kiosk, 'Black & white');
   await kiosk.waitForTimeout(500);
   await snap(kiosk, '06b-black-white');

@@ -104,6 +104,8 @@ header h1 svg { vertical-align: -6px; }
 .tall .card .sheet { max-height: 250px; }
 .tall .card .sheet.tall { height: 250px; }
 .tall .card b { font-size: 34px; }
+.cards.solo, .tall .cards.solo { justify-content: center; align-items: center; }
+.cards.solo .card, .tall .cards.solo .card { flex: 0 0 auto; width: 640px; height: 460px; }
 .tall .timerrow { top: 300px; }
 .tall .camera aside { left: 40px; right: 40px; top: 1010px; height: 340px; gap: 20px; }
 .tall .camera aside h1 { font-size: 44px; }

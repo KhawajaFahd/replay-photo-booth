@@ -30,6 +30,9 @@ const Nav = ({ onBack, onHome }) => (
   </div>
 );
 
+// This version offers the single photo only.
+const LAYOUTS = [1];
+
 const NAMES = { 1: '1 photo', 3: '3 photos', 6: '6 photos (3 twice)' };
 
 function Sheet({ layout, photos, footer, size, mono, className = '', onPick, picked, canvasRef }) {
@@ -219,7 +222,7 @@ export default function Kiosk() {
   }
 
   function entered(next) {
-    setS(next); setSeconds(next.countdown); setLayout(next.layout);
+    setS(next); setSeconds(next.countdown); setLayout(next.layout ?? 1);
     setScreen({ layout: 'layout', ready: 'ready', arrange: 'arrange', printed: 'again' }[next.resume]);
   }
 
@@ -312,8 +315,8 @@ export default function Kiosk() {
           <div className="screen">
             <Back onClick={home} />
             <header><h1>Pick your print</h1><p>You have {s.printsLeft} {s.printsLeft === 1 ? 'print' : 'prints'}</p></header>
-            <div className="cards">
-              {[1, 3, 6].map((n) => (
+            <div className={`cards ${LAYOUTS.length === 1 ? 'solo' : ''}`}>
+              {LAYOUTS.map((n) => (
                 <button key={n} className={`card ${layout === n ? 'on' : ''}`} onClick={() => setLayout(n)}>
                   <Sheet layout={n} photos={[]} footer={footer} size={size} />
                   <b>{NAMES[n]}</b>
@@ -409,7 +412,7 @@ export default function Kiosk() {
             <h1>Welcome back</h1>
             <p>You have {s.printsLeft} {s.printsLeft === 1 ? 'print' : 'prints'} left</p>
             <Btn icon={Images} onClick={() => setScreen('arrange')}>Same photos</Btn>
-            <Btn kind="secondary" icon={Camera} onClick={() => act('/newPhotos', {}).then((n) => { setLayout(null); setS(n); setScreen('layout'); }).catch(fail)}>New photos</Btn>
+            <Btn kind="secondary" icon={Camera} onClick={() => act('/newPhotos', {}).then((n) => { setLayout(1); setS(n); setScreen('layout'); }).catch(fail)}>New photos</Btn>
           </div>
         )}
 
@@ -456,7 +459,7 @@ export default function Kiosk() {
                 setConfirm(null);
                 if (confirm === 'print') print(1);
                 else if (confirm === 'home') home();
-                else if (confirm === 'layout') act('/newPhotos', {}).then((n) => { setLayout(null); setPicked(null); setS(n); setScreen('layout'); }).catch(fail);
+                else if (confirm === 'layout') act('/newPhotos', {}).then((n) => { setLayout(1); setPicked(null); setS(n); setScreen('layout'); }).catch(fail);
                 else { run.current++; setCount(null); setShot({ n: 1, message: '', frozen: null }); setScreen('ready'); }
               }}>{{ print: 'Print', stop: 'Stop', home: 'Go to start', layout: 'Choose layout' }[confirm]}</Btn>
               <Btn kind="quiet" onClick={() => setConfirm(null)}>Go back</Btn>
