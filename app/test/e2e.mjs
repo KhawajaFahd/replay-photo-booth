@@ -61,19 +61,47 @@ try {
   await click(kiosk, 'Start');
   await kiosk.waitForTimeout(2500);
   await snap(kiosk, '05-countdown');
-  await kiosk.getByText('Tap a photo to retake or move it').waitFor({ timeout: 60_000 });
-  await snap(kiosk, '06a-arrange-buttons');
-  await click(kiosk, 'Photo 1');
+  // photo 1 -> review (2 retakes left)
+  await kiosk.getByText('Happy with your photo?').waitFor({ timeout: 60_000 });
+  await kiosk.getByText('2 retakes left').first().waitFor();
+  await snap(kiosk, '06-review-photo1');
+  // retake 1 -> timer says 1 retake left
+  await click(kiosk, /^Retake/);
+  await kiosk.getByText('Retake: Photo 2 of 3').waitFor();
+  await kiosk.getByText('1 retake left after this one').waitFor();
+  await snap(kiosk, '07-timer-retake1');
+  await click(kiosk, 'Next');
+  await kiosk.waitForTimeout(800);
+  await snap(kiosk, '08-ready-retake1');
+  await click(kiosk, 'Start');
+  await kiosk.getByText('Happy with your photo?').waitFor({ timeout: 60_000 });
+  await kiosk.locator('.strip button').nth(1).waitFor();
+  await snap(kiosk, '09-review-photo2');
+  // retake 2 -> timer says 0 retakes left (last photo)
+  await click(kiosk, /^Retake/);
+  await kiosk.getByText('last photo, no retakes after this one').waitFor();
+  await snap(kiosk, '10-timer-last');
+  await click(kiosk, 'Next');
+  await kiosk.waitForTimeout(800);
+  await snap(kiosk, '11-ready-last');
+  await click(kiosk, 'Start');
+  await kiosk.getByText("That's your last photo").waitFor({ timeout: 60_000 });
+  await kiosk.locator('.strip button').nth(2).waitFor();
+  if (await kiosk.getByRole('button', { name: /^Retake/ }).count()) throw new Error('retake offered with none left');
+  await snap(kiosk, '12-review-last');
+  // choose from this session: photo 1
+  await kiosk.getByRole('button', { name: 'Use photo 1' }).click();
   await kiosk.waitForTimeout(500);
-  await snap(kiosk, '06-arrange');
-  await click(kiosk, 'Photo 1'); // tap again to deselect (single photo: nothing to swap)
+  await snap(kiosk, '13-choose-photo1');
   await click(kiosk, 'Black & white');
   await kiosk.waitForTimeout(500);
-  await snap(kiosk, '06b-black-white');
+  await snap(kiosk, '14-black-white');
   await click(kiosk, /^Print$/);
-  await kiosk.locator('.overlay').getByRole('button', { name: /^Print$/ }).click(); // one print only, no copies screen
+  await kiosk.waitForTimeout(300);
+  await snap(kiosk, '15-print-confirm');
+  await kiosk.locator('.overlay').getByRole('button', { name: /^Print$/ }).click();
   await kiosk.getByText('Your print is coming out').waitFor();
-  await snap(kiosk, '07-done');
+  await snap(kiosk, '16-done');
   await click(kiosk, 'Finish');
 
   // Camera hang: retries once, then asks for staff and keeps the code usable.
@@ -89,7 +117,7 @@ try {
   await kiosk.waitForTimeout(800);
   await click(kiosk, 'Start');
   await kiosk.getByText('Camera problem').waitFor({ timeout: 45_000 });
-  await snap(kiosk, '08-camera-hang');
+  await snap(kiosk, '17-camera-hang');
 
   // Staff menu: hold the corner, enter the PIN, test print.
   await click(kiosk, 'OK');
@@ -108,7 +136,7 @@ try {
   await click(kiosk, 'Back to booth');
   await openStaff();
   await kiosk.locator('.staff select').nth(1).selectOption('sim');
-  await snap(kiosk, '09-staff');
+  await snap(kiosk, '18-staff');
   await click(kiosk, 'Test print');
   await kiosk.getByText('Simulated. Saved to').waitFor();
 
@@ -135,10 +163,10 @@ try {
     await click(kiosk, 'Next');
     await kiosk.locator('img.live').waitFor();
     await kiosk.waitForTimeout(800);
-    await snap(kiosk, '10-nikon-preview');
+    await snap(kiosk, '19-nikon-preview');
     await click(kiosk, 'Start');
-    await kiosk.getByText('Tap a photo to retake or move it').waitFor({ timeout: 30_000 });
-    await snap(kiosk, '11-nikon-arrange');
+    await kiosk.getByText('Happy with your photo?').waitFor({ timeout: 30_000 });
+    await snap(kiosk, '20-nikon-review');
   } finally { fake.closeAllConnections(); fake.close(); }
   console.log('PASS', { errors });
 } finally {

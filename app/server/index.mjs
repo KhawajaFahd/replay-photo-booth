@@ -83,8 +83,7 @@ const server = createServer(async (req, res) => {
         if (!post) return reply(res, 200, booth.view(id));
         if (!action) return reply(res, 200, booth.update(id, await json(req)));
         if (action === 'capture') return reply(res, 200, await booth.capture(id, Number(url.searchParams.get('slot')), await body(req)));
-        if (action === 'useOld') return reply(res, 200, booth.useOld(id, (await json(req)).slot));
-        if (action === 'retakeAll') return reply(res, 200, booth.retakeAll(id));
+        if (action === 'choose') return reply(res, 200, booth.choose(id, (await json(req)).shot));
         if (action === 'newPhotos') return reply(res, 200, booth.newPhotos(id));
         if (action === 'print') return reply(res, 200, booth.print(id, url.searchParams.get('key'), await body(req)));
       }

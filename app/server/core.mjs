@@ -154,11 +154,13 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
       const chosen = mine.find((r) => r.chosen), old = mine.find((r) => !r.chosen);
       slots.push(chosen ? { index: i, url: `/api/photos/${chosen.file}`, retaken: mine.length > 1, oldUrl: old ? `/api/photos/${old.file}` : null } : null);
     }
+    // Every picture taken in this round of this session (and nobody else's), oldest first, so the guest can choose between them.
+    const photoList = rows.map((r, n) => ({ id: r.id, n: n + 1, slot: r.slot, url: `/api/photos/${r.file}`, chosen: !!r.chosen }));
     const order = s.slot_order ? JSON.parse(s.slot_order) : slots.map((_, i) => i);
     const complete = !!s.layout && slots.every(Boolean);
     const printed = get("SELECT COUNT(*) n FROM jobs WHERE session_id=? AND status!='cancelled'", s.id).n > 0;
     return {
-      id: s.id, layout: s.layout, countdown: s.countdown, slots, order, printsLeft: printsLeft(c),
+      id: s.id, layout: s.layout, countdown: s.countdown, slots, photos: photoList, order, printsLeft: printsLeft(c),
       retakesLeft: Math.max(0, 2 - s.retakes), printed,
       resume: printed && complete ? 'printed' : complete ? 'arrange' : slots.some(Boolean) ? 'ready' : 'layout',
     };
@@ -185,7 +187,7 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
     const { s, c } = session(id);
     if (!(slot >= 0 && slot < shots(s.layout))) throw new BoothError('bad slot');
     const before = all('SELECT * FROM shots WHERE session_id=? AND round=? AND slot=?', s.id, s.round, slot);
-    if (before.length && (before.length > 1 || s.retakes >= 2)) throw new BoothError('no retakes left', 403);
+    if (before.length && s.retakes >= 2) throw new BoothError('no retakes left', 403);
     if (cameraMode() === 'digicam') {
       if (!nikonConnected) throw new BoothError('camera', 503);
       jpeg = await nikon.capture();
@@ -197,7 +199,7 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
     if (!jpeg?.length || jpeg[0] !== 0xff || jpeg[1] !== 0xd8) throw new BoothError('not a photo');
     const file = `${randomUUID()}.jpg`;
     writeFileSync(join(photos, file), jpeg);
-    keep('Photos', `code${c.code}_photo${slot + 1}${before.length ? '_retake' : ''}`, jpeg);
+    keep('Photos', `code${c.code}_photo${slot + 1}${before.length ? `_retake${s.retakes + 1}` : ''}`, jpeg);
     if (before.length) {
       run('UPDATE shots SET chosen=0 WHERE session_id=? AND round=? AND slot=?', s.id, s.round, slot);
       run('UPDATE sessions SET retakes=retakes+1 WHERE id=?', s.id);
@@ -206,26 +208,19 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
     return view(id);
   }
 
-  function useOld(id, slot) {
+  // The guest picks which of this session's photos goes on the print.
+  function choose(id, shotId) {
     const { s } = session(id);
-    const rows = all('SELECT id, chosen FROM shots WHERE session_id=? AND round=? AND slot=?', s.id, s.round, slot);
-    if (rows.length < 2) throw new BoothError('no old photo');
-    for (const r of rows) run('UPDATE shots SET chosen=? WHERE id=?', r.chosen ? 0 : 1, r.id);
-    return view(id);
-  }
-
-  // Retake every photo with the same layout and timer. Uses up the session's retakes.
-  function retakeAll(id) {
-    const { s } = session(id);
-    if (!s.layout) throw new BoothError('no layout');
-    if (s.retakes >= 2) throw new BoothError('no retakes left', 403);
-    run('UPDATE sessions SET round=round+1, slot_order=NULL, retakes=2 WHERE id=?', s.id);
+    const row = get('SELECT * FROM shots WHERE id=? AND session_id=? AND round=?', Number(shotId), s.id, s.round);
+    if (!row) throw new BoothError('no such photo', 404);
+    run('UPDATE shots SET chosen=0 WHERE session_id=? AND round=? AND slot=?', s.id, s.round, row.slot);
+    run('UPDATE shots SET chosen=1 WHERE id=?', row.id);
     return view(id);
   }
 
   function newPhotos(id) {
     const { s } = session(id);
-    run('UPDATE sessions SET round=round+1, layout=NULL, slot_order=NULL WHERE id=?', s.id);
+    run('UPDATE sessions SET round=round+1, layout=NULL, slot_order=NULL, retakes=0 WHERE id=?', s.id);
     return view(id);
   }
 
@@ -354,6 +349,6 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
     await watchCamera();
   }
 
-  return { lockSwipes, newBatch, cancelUnsold, config, configure, testPrint, preview, stopPreview, restartCamera, startCamera, watchCamera, setPin, photos, firstPin, health, enter, view, update, capture, useOld, retakeAll, newPhotos, print, checkPin, adminState, newCode,
+  return { lockSwipes, newBatch, cancelUnsold, config, configure, testPrint, preview, stopPreview, restartCamera, startCamera, watchCamera, setPin, photos, firstPin, health, enter, view, update, capture, choose, newPhotos, print, checkPin, adminState, newCode,
     addPrint, cancelCode, cancelJob, printAgain, settings, simulate, purge, close: () => db.close() };
 }

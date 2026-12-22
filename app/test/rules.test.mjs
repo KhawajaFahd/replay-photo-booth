@@ -46,15 +46,32 @@ test('print limit holds and a double tap prints once', async () => {
   assert.throws(() => booth.print(id, 'k3', jpg), reason('used'));
 });
 
-test('two retakes per code, one per photo, old photo can be restored', async () => {
+test('three photos in all: two retakes, then no more; each can be chosen for the print', async () => {
   const { booth } = make();
-  const id = await shoot(booth, booth.newCode({ prints: 1 }).code, 3);
-  const first = booth.view(id).slots[0].url;
-  await booth.capture(id, 0, jpg);
+  const id = await shoot(booth, booth.newCode({ prints: 1 }).code, 1);
+  assert.equal(booth.view(id).retakesLeft, 2);
+  assert.equal((await booth.capture(id, 0, jpg)).retakesLeft, 1);
+  const v = await booth.capture(id, 0, jpg);
+  assert.equal(v.retakesLeft, 0);
+  assert.equal(v.photos.length, 3);
+  assert.deepEqual(v.photos.map((p) => p.chosen), [false, false, true]); // newest is chosen
   await assert.rejects(booth.capture(id, 0, jpg), reason('no retakes left'));
-  assert.equal(booth.useOld(id, 0).slots[0].url, first);
-  await booth.capture(id, 1, jpg);
-  await assert.rejects(booth.capture(id, 2, jpg), reason('no retakes left'));
+  const picked = booth.choose(id, v.photos[0].id);
+  assert.equal(picked.slots[0].url, v.photos[0].url);
+  assert.deepEqual(picked.photos.map((p) => p.chosen), [true, false, false]);
+});
+
+test('only this session can be chosen from, and new photos give fresh retakes', async () => {
+  const { booth } = make();
+  const a = await shoot(booth, booth.newCode({ prints: 2 }).code, 1);
+  const b = await shoot(booth, booth.newCode({ prints: 1 }).code, 1);
+  const other = booth.view(b).photos[0].id;
+  assert.throws(() => booth.choose(a, other), reason('no such photo'));
+  await booth.capture(a, 0, jpg); await booth.capture(a, 0, jpg);
+  assert.equal(booth.view(a).photos.length, 3);
+  const fresh = booth.newPhotos(a);
+  assert.equal(fresh.photos.length, 0);
+  assert.equal(fresh.retakesLeft, 2);
 });
 
 test('failed print blocks the booth; cancel returns the print', async () => {
@@ -134,18 +151,6 @@ test('the owner code never expires and starts a fresh visit each time', () => {
   assert.notEqual(booth.enter('246810').id, first.id);
   booth.settings({ ownerCode: '' });
   assert.throws(() => booth.enter('246810'), reason('bad'));
-});
-
-test('retake all starts the photos again once, keeping the layout', async () => {
-  const { booth } = make();
-  const code = booth.newCode({ prints: 1 }).code;
-  const id = await shoot(booth, code, 3);
-  const v = booth.retakeAll(id);
-  assert.equal(v.layout, 3);
-  assert.ok(v.slots.every((x) => x === null));
-  assert.throws(() => booth.retakeAll(id), reason('no retakes left'));
-  for (let i = 0; i < 3; i++) await booth.capture(id, i, jpg);
-  assert.ok(booth.view(id).slots.every(Boolean));
 });
 
 test('every photo and print is also saved in the archive folder', async () => {
