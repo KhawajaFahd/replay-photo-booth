@@ -44,7 +44,7 @@ export function digicam({ url = () => 'http://localhost:5513', exe = () => DIGIC
   const discard = (path) => { try { rmSync(path, { recursive: true, force: true }); } catch { /* still open */ } };
   mkdirSync(dir, { recursive: true });
   for (const f of readdirSync(dir)) discard(join(dir, f));
-  let shown = false, askedAt = 0, busy = false, restarting = null;
+  let shown = false, askedAt = 0, busy = false, restarting = null, lastFrame = null, stale = null;
 
   const get = (path, ms = 3000) => looseGet(url() + path, ms);
   // encodeURIComponent, not URLSearchParams: folder names contain spaces.
@@ -86,14 +86,20 @@ export function digicam({ url = () => 'http://localhost:5513', exe = () => DIGIC
 
   async function preview() {
     if (busy || restarting) return null;
-    if (!shown && Date.now() - askedAt > 2000) {
+    if (!shown) {
+      // Live view is off (just after a photo): send nothing rather than an old picture.
+      if (Date.now() - askedAt <= 2000) return null;
       askedAt = Date.now(); shown = true;
       await cmd('LiveViewWnd_Show'); await sleep(settleMs); await cmd('All_Minimize');
     }
     try {
       const r = await get('/liveview.jpg', 1500);
       const b = Buffer.from(await r.arrayBuffer());
-      if (r.ok && b[0] === 0xff && b[1] === 0xd8) return b;
+      if (r.ok && b[0] === 0xff && b[1] === 0xd8) {
+        if (stale?.equals(b)) return null; // still the picture from before the photo
+        stale = null; lastFrame = b;
+        return b;
+      }
     } catch { /* not ready */ }
     if (Date.now() - askedAt > 5000) shown = false;
     return null;
@@ -121,6 +127,7 @@ export function digicam({ url = () => 'http://localhost:5513', exe = () => DIGIC
     busy = true;
     try {
       // The camera needs a moment to leave live view before it will fire.
+      stale = lastFrame;
       await stopPreview(); await sleep(Math.max(settleMs, liveOffMs));
       const name = randomUUID();
       let answer;

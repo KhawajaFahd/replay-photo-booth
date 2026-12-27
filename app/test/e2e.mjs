@@ -65,7 +65,7 @@ try {
   await kiosk.waitForTimeout(500);
   await snap(kiosk, '02c-layouts');
   await click(kiosk, 'Next');
-  await click(kiosk, '5 s');
+  await click(kiosk, '8 s');
   await kiosk.waitForTimeout(300);
   await snap(kiosk, '03-timer');
   await click(kiosk, 'Next');
@@ -126,7 +126,7 @@ try {
   for (const d of six) await kiosk.locator('.keys button', { hasText: d }).click();
   await kiosk.locator('.card').nth(2).click();
   await click(kiosk, 'Next');
-  await click(kiosk, '5 s');
+  await click(kiosk, '8 s');
   await click(kiosk, 'Next');
   await kiosk.waitForTimeout(800);
   await snap(kiosk, '16b-six-ready');
@@ -158,7 +158,7 @@ try {
   for (const d of second) await kiosk.locator('.keys button', { hasText: d }).click();
   await kiosk.locator('.card').first().click();
   await click(kiosk, 'Next');
-  await click(kiosk, '5 s');
+  await click(kiosk, '8 s');
   await click(kiosk, 'Next');
   await kiosk.waitForTimeout(800);
   await click(kiosk, 'Start');
@@ -189,9 +189,10 @@ try {
   // Nikon mode, against a stand-in for digiCamControl that serves a real picture.
   const photo = join(mkdtempSync(join(tmpdir(), 'fake-cam-')), 'f.jpg');
   execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=900x600', '-frames:v', '1', photo]);
+  let frameNo = 0;
   const fake = createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
-    if (u.pathname === '/liveview.jpg') return res.end(readFileSync(photo));
+    if (u.pathname === '/liveview.jpg') return res.end(Buffer.concat([readFileSync(photo), Buffer.from(String(frameNo++))])); // each live picture differs, like a real camera
     if (u.searchParams.get('slc') === 'list') return res.end('SERIAL1');
     if (u.searchParams.get('slc') === 'capturenoaf') copyFileSync(photo, u.searchParams.get('param1') + '.jpg');
     res.end('OK');
@@ -207,7 +208,7 @@ try {
     for (const d of third) await kiosk.locator('.keys button', { hasText: d }).click();
     await kiosk.locator('.card').first().click();
     await click(kiosk, 'Next');
-    await click(kiosk, '5 s');
+    await click(kiosk, '8 s');
     await click(kiosk, 'Next');
     await kiosk.locator('img.live').waitFor();
     await kiosk.waitForTimeout(800);
@@ -215,6 +216,30 @@ try {
     await click(kiosk, 'Start');
     await kiosk.getByText('Happy with your photo?').waitFor({ timeout: 30_000 });
     await snap(kiosk, '20-nikon-review');
+    // 3 photos on the Nikon: the next countdown waits for live view to come back.
+    await click(kiosk, /^Print$/);
+    await kiosk.locator('.overlay').getByRole('button', { name: /^Print$/ }).click();
+    await kiosk.getByText('Your print is coming out').waitFor();
+    await click(kiosk, 'Finish');
+    const fourth = await makeCode(1);
+    await kiosk.locator('.welcome').click();
+    for (const d of fourth) await kiosk.locator('.keys button', { hasText: d }).click();
+    await kiosk.locator('.card').nth(1).click();
+    await click(kiosk, 'Next');
+    const wheelTop = await kiosk.locator('.wheel div.on').textContent();
+    assert.ok(Number(wheelTop) >= 8, 'timer is at least 8');
+    await click(kiosk, 'Less'); await click(kiosk, 'Less'); await click(kiosk, 'Less');
+    assert.equal(await kiosk.locator('.wheel div.on').textContent(), '8', 'cannot go under 8 seconds');
+    await snap(kiosk, '21-timer-min8');
+    await click(kiosk, 'Next');
+    await kiosk.locator('img.live').waitFor();
+    await kiosk.waitForTimeout(800);
+    await click(kiosk, 'Start');
+    await kiosk.getByText('Next photo in a moment...').waitFor({ timeout: 30_000 });
+    await snap(kiosk, '22-waiting-for-live');
+    await kiosk.getByText('2 of 3').waitFor();
+    await kiosk.getByText('Tap a photo to retake or move it').waitFor({ timeout: 90_000 });
+    await snap(kiosk, '23-nikon-three');
   } finally { fake.closeAllConnections(); fake.close(); }
   console.log('PASS', { errors });
 } finally {

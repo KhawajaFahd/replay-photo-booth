@@ -95,14 +95,17 @@ function Code({ onDone, onBack }) {
   );
 }
 
+// The timer never goes below 8 seconds.
+const MIN_SECONDS = 8;
+
 function Wheel({ value, onChange }) {
   const ref = useRef(null);
-  useEffect(() => { const el = ref.current; if (Math.round(el.scrollTop / 96) + 1 !== value) el.scrollTo({ top: (value - 1) * 96 }); }, [value]);
+  useEffect(() => { const el = ref.current; if (Math.round(el.scrollTop / 96) + MIN_SECONDS !== value) el.scrollTo({ top: (value - MIN_SECONDS) * 96 }); }, [value]);
   return (
     <div className="wheelbox">
-      <button aria-label="Less" className="btn ghost" onClick={() => onChange(Math.max(1, value - 1))}><ChevronUp size={40} /></button>
-      <div className="wheel" ref={ref} onScroll={(e) => { const v = Math.min(59, Math.max(1, Math.round(e.target.scrollTop / 96) + 1)); if (v !== value) onChange(v); }}>
-        <i />{Array.from({ length: 59 }, (_, i) => <div key={i} className={i + 1 === value ? 'on' : ''}>{i + 1}</div>)}<i />
+      <button aria-label="Less" className="btn ghost" onClick={() => onChange(Math.max(MIN_SECONDS, value - 1))}><ChevronUp size={40} /></button>
+      <div className="wheel" ref={ref} onScroll={(e) => { const v = Math.min(59, Math.max(MIN_SECONDS, Math.round(e.target.scrollTop / 96) + MIN_SECONDS)); if (v !== value) onChange(v); }}>
+        <i />{Array.from({ length: 60 - MIN_SECONDS }, (_, i) => <div key={i} className={i + MIN_SECONDS === value ? 'on' : ''}>{i + MIN_SECONDS}</div>)}<i />
       </div>
       <button aria-label="More" className="btn ghost" onClick={() => onChange(Math.min(59, value + 1))}><ChevronDown size={40} /></button>
     </div>
@@ -163,6 +166,8 @@ export default function Kiosk() {
   const taps = useRef([]);
   const run = useRef(0); // bumping this cancels a countdown in progress
   const sheet = useRef(null);
+  const frames = useRef(0); // live view pictures received from the Nikon
+  const framesAtShot = useRef(0);
   const video = useRef(null);
 
   const dim = (step) => setLight((v) => { const n = Math.min(1.3, Math.max(0.3, Math.round((v + step) * 10) / 10)); localStorage.setItem('booth_light', n); return n; });
@@ -232,7 +237,7 @@ export default function Kiosk() {
   function pickLayout(v) { setLayout(null); setPicked(null); setS(v); setScreen('layout'); }
 
   function entered(next) {
-    setS(next); setSeconds(next.countdown); setLayout(next.layout);
+    setS(next); setSeconds(Math.max(MIN_SECONDS, next.countdown)); setLayout(next.layout);
     setScreen({ layout: 'layout', ready: 'ready', arrange: 'arrange', printed: 'again' }[next.resume]);
   }
 
@@ -255,6 +260,7 @@ export default function Kiosk() {
         const frame = await grab();
         beep(1500, 90);
         const next = await api(`kiosk/session/${session.id}/capture?slot=${slot}`, frame);
+        framesAtShot.current = frames.current;
         if (run.current !== mine) return null;
         setS(next); setShot({ n, message: 'Nice one!', frozen: next.slots[slot].url });
         await wait(2000);
@@ -267,6 +273,21 @@ export default function Kiosk() {
     }
   }
 
+  // After a photo the Nikon takes a few seconds to show live view again. Hold the next
+  // countdown until live pictures are coming in again, so guests can see themselves.
+  async function waitForLive(mine) {
+    if (mode === 'sim') return true;
+    setShot((v) => ({ ...v, message: 'Next photo in a moment...' }));
+    for (const end = Date.now() + 20_000; Date.now() < end; await wait(100)) {
+      if (run.current !== mine) return false;
+      if (frames.current - framesAtShot.current >= 5) break;
+    }
+    if (run.current !== mine) return false;
+    setShot((v) => ({ ...v, frozen: null, message: '' }));
+    await wait(1000); // a moment to get back in place
+    return run.current === mine;
+  }
+
   // 1 photo: takes the photo or a retake. 3 or 6: takes the missing photos, or retakes one.
   async function shootAll(retakeSlot) {
     const mine = ++run.current;
@@ -276,7 +297,8 @@ export default function Kiosk() {
     try {
       const todo = session.slots.length === 1 ? [0] : retakeSlot !== undefined ? [retakeSlot] : session.slots.map((_, i) => i).filter((i) => !session.slots[i]);
       for (const [n, slot] of todo.entries()) {
-        session = await takeOne(session, slot, n === 0 ? Math.max(5, seconds) : seconds, mine);
+        if (n > 0 && !(await waitForLive(mine))) return;
+        session = await takeOne(session, slot, Math.max(MIN_SECONDS, seconds), mine);
         if (!session) return;
       }
       setScreen('arrange');
@@ -358,7 +380,7 @@ export default function Kiosk() {
             </header>
             <div className="timerrow">
               <Wheel value={seconds} onChange={setSeconds} />
-              <div className="presets">{[5, 10, 15, 30].map((n) => <button key={n} className={seconds === n ? 'on' : ''} onClick={() => setSeconds(n)}>{n} s</button>)}</div>
+              <div className="presets">{[8, 10, 15, 30].map((n) => <button key={n} className={seconds === n ? 'on' : ''} onClick={() => setSeconds(n)}>{n} s</button>)}</div>
             </div>
             <div className="main"><Btn icon={ArrowRight} onClick={() => act('', { countdown: seconds }).then(() => setScreen('ready')).catch(fail)}>Next</Btn></div>
           </div>
@@ -369,7 +391,7 @@ export default function Kiosk() {
             {screen === 'ready' ? <Nav onBack={() => setScreen(!one && s.slots.every(Boolean) ? 'arrange' : 'timer')} onHome={() => setConfirm('home')} />
               : <button className="btn ghost back" onClick={() => setConfirm('stop')}><X size={32} /><span>Stop</span></button>}
             <div className="preview" style={previewBox(s.layout, size, tall)}>
-              {mode === 'sim' ? <video ref={video} style={{ filter: `brightness(${light})` }} autoPlay playsInline muted /> : <NikonPreview light={light} onFrame={() => setLiveReady(true)} />}
+              {mode === 'sim' ? <video ref={video} style={{ filter: `brightness(${light})` }} autoPlay playsInline muted /> : <NikonPreview light={light} onFrame={() => { frames.current++; setLiveReady(true); }} />}
               {shot.frozen && screen === 'shoot' && <img src={shot.frozen} alt="" />}
               {!shot.frozen && <div className="note">Just a preview. You look much better in the real photo!</div>}
               {screen === 'shoot' && count !== null && <div className="count">{count}</div>}
@@ -388,7 +410,6 @@ export default function Kiosk() {
                   {one ? <p>Photo {taken + 1} of 3 · {seconds} {seconds === 1 ? 'second' : 'seconds'} timer</p>
                     : <p>{s.slots.length} photos, {seconds} {seconds === 1 ? 'second' : 'seconds'} each</p>}
                   {one && after === 0 && <p className="warn">Last photo. No retakes after this one.</p>}
-                  {seconds < 5 && <p>First photo gives you 5 seconds</p>}
                   <Btn icon={Camera} disabled={mode === 'sim' ? !stream : !liveReady} onClick={() => shootAll()}>Start</Btn>
                 </>
               ) : (

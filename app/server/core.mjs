@@ -174,7 +174,7 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
       if (started && layout !== s.layout) throw new BoothError('layout is locked');
       run('UPDATE sessions SET layout=?, slot_order=NULL WHERE id=?', layout, s.id);
     }
-    if (countdown !== undefined) run('UPDATE sessions SET countdown=? WHERE id=?', Math.min(59, Math.max(1, Math.round(countdown))), s.id);
+    if (countdown !== undefined) run('UPDATE sessions SET countdown=? WHERE id=?', Math.min(59, Math.max(8, Math.round(countdown))), s.id);
     if (order !== undefined) {
       const n = shots(session(id).s.layout);
       if (!Array.isArray(order) || order.length !== n || [...order].sort().join() !== [...Array(n).keys()].join()) throw new BoothError('bad order');
