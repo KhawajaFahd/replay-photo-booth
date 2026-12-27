@@ -1,4 +1,5 @@
 // Clicks through admin and customer flows with a fake webcam and saves screenshots.
+import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { copyFileSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -47,7 +48,17 @@ try {
   await kiosk.goto('http://localhost:4699/');
   await snap(kiosk, '01-welcome');
   await kiosk.locator('.welcome').click();
-  for (const d of code) await kiosk.locator('.keys button', { hasText: d }).click();
+  // Typed numbers flash, then turn into dots.
+  for (const d of code.slice(0, 3)) await kiosk.locator('.keys button', { hasText: d }).click();
+  const boxes = () => kiosk.locator('.boxes b').allTextContents();
+  let b = await boxes();
+  assert.equal(b[2], code[2], 'newest number shows'); assert.equal(b[0], '●'); assert.equal(b[1], '●');
+  await snap(kiosk, '02a-code-flash');
+  await kiosk.waitForTimeout(700);
+  b = await boxes();
+  assert.deepEqual(b.slice(0, 3), ['●', '●', '●'], 'numbers hidden after a moment');
+  await snap(kiosk, '02b-code-dots');
+  for (const d of code.slice(3)) await kiosk.locator('.keys button', { hasText: d }).click();
   await kiosk.getByText('Seconds before each photo').waitFor(); // no layout choice: straight to the timer
   await click(kiosk, '5 s');
   await kiosk.waitForTimeout(300);

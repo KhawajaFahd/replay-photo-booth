@@ -56,11 +56,18 @@ function Code({ onDone, onBack }) {
   const [digits, setDigits] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // The newest number shows for half a second, then turns into a dot.
+  const [peek, setPeek] = useState(-1);
+  const peekTimer = useRef(null);
+  useEffect(() => () => clearTimeout(peekTimer.current), []);
   const press = async (d) => {
     if (busy) return;
     setError('');
     const next = (digits + d).slice(0, 6);
     setDigits(next);
+    clearTimeout(peekTimer.current);
+    setPeek(next.length - 1);
+    peekTimer.current = setTimeout(() => setPeek(-1), 500);
     if (next.length < 6) return;
     setBusy(true);
     try { onDone(await api('kiosk/enter', { code: next })); } catch (e) {
@@ -76,13 +83,13 @@ function Code({ onDone, onBack }) {
       <div className="col">
         <h1>Enter your code</h1>
         <p>6 numbers, from the counter</p>
-        <div className={`boxes ${error ? 'shake' : ''}`}>{[0, 1, 2, 3, 4, 5].map((i) => <b key={i}>{digits[i] ?? ''}</b>)}</div>
+        <div className={`boxes ${error ? 'shake' : ''}`}>{[0, 1, 2, 3, 4, 5].map((i) => <b key={i}>{digits[i] ? (i === peek ? digits[i] : '●') : ''}</b>)}</div>
         {error && <p className="error"><CircleAlert size={32} />{error}</p>}
       </div>
       <div className="keys">
         {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => <button key={n} onClick={() => press(String(n))}>{n}</button>)}
         <span /><button onClick={() => press('0')}>0</button>
-        <button aria-label="Delete" onClick={() => setDigits(digits.slice(0, -1))}><Delete size={40} /></button>
+        <button aria-label="Delete" onClick={() => { setPeek(-1); setDigits(digits.slice(0, -1)); }}><Delete size={40} /></button>
       </div>
     </div>
   );
