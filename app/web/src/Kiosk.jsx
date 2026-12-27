@@ -30,8 +30,8 @@ const Nav = ({ onBack, onHome }) => (
   </div>
 );
 
-// This version offers the single photo only.
-const LAYOUTS = [1];
+// 1 photo gets two retakes and a choice of three; 3 and 6 photos can retake, swap and move photos.
+const LAYOUTS = [1, 3, 6];
 
 const NAMES = { 1: '1 photo', 3: '3 photos', 6: '6 photos (3 twice)' };
 
@@ -228,14 +228,11 @@ export default function Kiosk() {
     hold.current = setTimeout(() => setStaff(true), 3000);
   }
 
-  // One photo only: no layout choice, straight to the timer.
-  function single(v) {
-    api(`kiosk/session/${v.id}`, { layout: 1 }).then((n) => { setS(n); setLayout(1); setScreen('timer'); }).catch(fail);
-  }
+  // New photos start back at the layout choice.
+  function pickLayout(v) { setLayout(null); setPicked(null); setS(v); setScreen('layout'); }
 
   function entered(next) {
-    setS(next); setSeconds(next.countdown); setLayout(next.layout ?? 1);
-    if (next.resume === 'layout') return single(next);
+    setS(next); setSeconds(next.countdown); setLayout(next.layout);
     setScreen({ layout: 'layout', ready: 'ready', arrange: 'arrange', printed: 'again' }[next.resume]);
   }
 
@@ -250,7 +247,7 @@ export default function Kiosk() {
   }
 
   async function takeOne(session, slot, secs, mine) {
-    const n = session.photos.length + 1; // which of the 3 photos this is
+    const n = session.slots.length === 1 ? session.photos.length + 1 : slot + 1; // which photo this is
     setShot({ n, message: '', frozen: null });
     if (!(await countdown(secs, mine))) return null;
     for (let attempt = 0; ; attempt++) {
@@ -270,17 +267,20 @@ export default function Kiosk() {
     }
   }
 
-  // Takes the one photo (the first, or a retake). It always lands on the review screen after.
-  async function shootAll() {
+  // 1 photo: takes the photo or a retake. 3 or 6: takes the missing photos, or retakes one.
+  async function shootAll(retakeSlot) {
     const mine = ++run.current;
     setPicked(null); setScreen('shoot');
     await wait(700); // let the preview start
     let session = s;
     try {
-      session = await takeOne(session, 0, Math.max(5, seconds), mine);
-      if (!session) return;
+      const todo = session.slots.length === 1 ? [0] : retakeSlot !== undefined ? [retakeSlot] : session.slots.map((_, i) => i).filter((i) => !session.slots[i]);
+      for (const [n, slot] of todo.entries()) {
+        session = await takeOne(session, slot, n === 0 ? Math.max(5, seconds) : seconds, mine);
+        if (!session) return;
+      }
       setScreen('arrange');
-    } catch (e) { if (run.current === mine) { setScreen(session.photos.length ? 'arrange' : 'ready'); fail(e); } }
+    } catch (e) { if (run.current === mine) { setScreen(session.photos.length && (retakeSlot !== undefined || session.slots.length === 1) ? 'arrange' : 'ready'); fail(e); } }
   }
 
   const act = (path, body) => api(`kiosk/session/${s.id}${path}`, body).then((next) => { setS(next); return next; });
@@ -300,6 +300,15 @@ export default function Kiosk() {
     } catch (e) { setScreen('arrange'); fail(e); }
   }
 
+  function tap(pos) {
+    if (picked === null || picked === pos) return setPicked(picked === pos ? null : pos);
+    const order = [...s.order];
+    [order[pos], order[picked]] = [order[picked], order[pos]];
+    setPicked(null); act('', { order }).catch(fail);
+  }
+
+  const one = s?.layout === 1; // the 1 photo flow
+  const pickedSlot = picked === null || !s ? null : s.slots[s.order[picked]];
   const taken = s?.photos.length ?? 0;
   const after = Math.max(0, 2 - taken); // retakes left once the photo being taken is done
   const left = Math.max(0, 3 - taken); // retakes left on the review screen
@@ -338,12 +347,14 @@ export default function Kiosk() {
 
         {screen === 'timer' && s && (
           <div className="screen">
-            <Nav onBack={() => (taken ? setScreen('arrange') : home())} onHome={() => setConfirm('home')} />
+            <Nav onBack={() => (one && taken ? setScreen('arrange') : setScreen('layout'))} onHome={() => setConfirm('home')} />
             <header>
               <h1><Timer size={52} /> Seconds before each photo</h1>
-              <p className={`tinfo ${after === 0 ? 'warn' : ''}`}>
-                {taken ? 'Retake: ' : ''}Photo {taken + 1} of 3 · {after === 0 ? 'last photo, no retakes after this one' : `${retakes(after)} after this one`}
-              </p>
+              {one && (
+                <p className={`tinfo ${after === 0 ? 'warn' : ''}`}>
+                  {taken ? 'Retake: ' : ''}Photo {taken + 1} of 3 · {after === 0 ? 'last photo, no retakes after this one' : `${retakes(after)} after this one`}
+                </p>
+              )}
             </header>
             <div className="timerrow">
               <Wheel value={seconds} onChange={setSeconds} />
@@ -355,7 +366,7 @@ export default function Kiosk() {
 
         {needCamera && s && (
           <div className="screen camera">
-            {screen === 'ready' ? <Nav onBack={() => setScreen('timer')} onHome={() => setConfirm('home')} />
+            {screen === 'ready' ? <Nav onBack={() => setScreen(!one && s.slots.every(Boolean) ? 'arrange' : 'timer')} onHome={() => setConfirm('home')} />
               : <button className="btn ghost back" onClick={() => setConfirm('stop')}><X size={32} /><span>Stop</span></button>}
             <div className="preview" style={previewBox(s.layout, size, tall)}>
               {mode === 'sim' ? <video ref={video} style={{ filter: `brightness(${light})` }} autoPlay playsInline muted /> : <NikonPreview light={light} onFrame={() => setLiveReady(true)} />}
@@ -374,14 +385,15 @@ export default function Kiosk() {
               {screen === 'ready' ? (
                 <>
                   <h1>Get in the frame</h1>
-                  <p>Photo {taken + 1} of 3 · {seconds} {seconds === 1 ? 'second' : 'seconds'} timer</p>
-                  {after === 0 && <p className="warn">Last photo. No retakes after this one.</p>}
+                  {one ? <p>Photo {taken + 1} of 3 · {seconds} {seconds === 1 ? 'second' : 'seconds'} timer</p>
+                    : <p>{s.slots.length} photos, {seconds} {seconds === 1 ? 'second' : 'seconds'} each</p>}
+                  {one && after === 0 && <p className="warn">Last photo. No retakes after this one.</p>}
                   {seconds < 5 && <p>First photo gives you 5 seconds</p>}
                   <Btn icon={Camera} disabled={mode === 'sim' ? !stream : !liveReady} onClick={() => shootAll()}>Start</Btn>
                 </>
               ) : (
                 <>
-                  <h2>Photo {shot.n} of 3</h2>
+                  <h2>{one ? `Photo ${shot.n} of 3` : `${shot.n} of ${s.slots.length}`}</h2>
                   <h1>{shot.message || (count !== null && count <= 3 ? 'Look at the camera' : 'Get ready')}</h1>
                   <ArrowUp size={120} className="latte" />
                 </>
@@ -390,7 +402,7 @@ export default function Kiosk() {
           </div>
         )}
 
-        {screen === 'arrange' && s?.layout && (
+        {screen === 'arrange' && s?.layout === 1 && (
           <div className="screen">
             <Nav onBack={() => setConfirm('home')} onHome={() => setConfirm('home')} />
             <header>
@@ -419,12 +431,43 @@ export default function Kiosk() {
           </div>
         )}
 
+        {screen === 'arrange' && s?.layout > 1 && (
+          <div className="screen">
+            <Nav onBack={() => setConfirm('layout')} onHome={() => setConfirm('home')} />
+            <header>
+              <h1>{picked === null ? 'Tap a photo to retake or move it' : 'Now tap another to swap'}</h1>
+              <p>{s.printsLeft} {s.printsLeft === 1 ? 'print' : 'prints'} left on your code</p>
+            </header>
+            <div className="arrange"><Sheet layout={s.layout} photos={printPhotos} footer={footer} size={size} mono={mono} onPick={tap} picked={picked} /></div>
+            <div className="actions">
+              {!pickedSlot && (
+                <>
+                  <Btn kind="secondary" icon={Contrast} onClick={() => setMono(!mono)}>{mono ? 'Colour' : 'Black & white'}</Btn>
+                  <Btn kind="secondary" icon={RotateCcw} disabled={!s.retakesLeft} onClick={() => act('/retakeAll', {}).then(() => shootAll()).catch(fail)}>Retake all</Btn>
+                </>
+              )}
+              {pickedSlot && (
+                <>
+                  <Btn kind="secondary" icon={RotateCcw} disabled={pickedSlot.retaken || !s.retakesLeft} onClick={() => shootAll(s.order[picked])}>
+                    {pickedSlot.retaken ? 'Retaken' : `Retake (${s.retakesLeft} left)`}
+                  </Btn>
+                  {pickedSlot.oldUrl && <Btn kind="secondary" icon={Undo2} onClick={() => act('/useOld', { slot: s.order[picked] }).then(() => setPicked(null)).catch(fail)}>Use old one</Btn>}
+                  <span className="hint"><ArrowLeftRight size={28} />Tap another to swap</span>
+                </>
+              )}
+            </div>
+            <div className="main">
+              <Btn icon={Printer} disabled={!s.printsLeft} onClick={() => setConfirm('print')}>Print</Btn>
+            </div>
+          </div>
+        )}
+
         {screen === 'again' && s && (
           <div className="screen center">
             <h1>Welcome back</h1>
             <p>You have {s.printsLeft} {s.printsLeft === 1 ? 'print' : 'prints'} left</p>
             <Btn icon={Images} onClick={() => setScreen('arrange')}>Same photos</Btn>
-            <Btn kind="secondary" icon={Camera} onClick={() => act('/newPhotos', {}).then(single).catch(fail)}>New photos</Btn>
+            <Btn kind="secondary" icon={Camera} onClick={() => act('/newPhotos', {}).then(pickLayout).catch(fail)}>New photos</Btn>
           </div>
         )}
 
@@ -464,15 +507,17 @@ export default function Kiosk() {
         {confirm && (
           <div className="overlay">
             <div className="panel">
-              <h1>{{ print: 'Print now?', stop: 'Stop taking photos?', home: 'Go to the start page?' }[confirm]}</h1>
+              <h1>{{ print: 'Print now?', stop: 'Stop taking photos?', home: 'Go to the start page?', layout: 'Choose a different layout?' }[confirm]}</h1>
               {confirm === 'home' && <p>Your code stays valid. Enter it again to carry on.</p>}
-              {confirm === 'print' && left === 0 && <p>This is your last photo.</p>}
-              <Btn kind="dark" icon={{ print: Printer, stop: X, home: LogOut }[confirm]} onClick={() => {
+              {confirm === 'layout' && <p>Your photos will be thrown away and you take them again.</p>}
+              {confirm === 'print' && one && left === 0 && <p>This is your last photo.</p>}
+              <Btn kind="dark" icon={{ print: Printer, stop: X, home: LogOut, layout: ArrowLeft }[confirm]} onClick={() => {
                 setConfirm(null);
                 if (confirm === 'print') print(1);
                 else if (confirm === 'home') home();
+                else if (confirm === 'layout') act('/newPhotos', {}).then(pickLayout).catch(fail);
                 else { run.current++; setCount(null); setShot({ n: 1, message: '', frozen: null }); setScreen('ready'); }
-              }}>{{ print: 'Print', stop: 'Stop', home: 'Go to start' }[confirm]}</Btn>
+              }}>{{ print: 'Print', stop: 'Stop', home: 'Go to start', layout: 'Choose layout' }[confirm]}</Btn>
               <Btn kind="quiet" onClick={() => setConfirm(null)}>Go back</Btn>
             </div>
           </div>

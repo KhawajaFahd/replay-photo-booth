@@ -61,6 +61,24 @@ test('three photos in all: two retakes, then no more; each can be chosen for the
   assert.deepEqual(picked.photos.map((p) => p.chosen), [true, false, false]);
 });
 
+test('3 photos: each photo can be retaken once, two in all; old one can come back; retake all', async () => {
+  const { booth } = make();
+  const id = await shoot(booth, booth.newCode({ prints: 1 }).code, 3);
+  const v = await booth.capture(id, 0, jpg);
+  assert.equal(v.retakesLeft, 1);
+  assert.ok(v.slots[0].retaken && v.slots[0].oldUrl);
+  await assert.rejects(booth.capture(id, 0, jpg), reason('no retakes left')); // photo 1 already retaken
+  assert.equal((await booth.capture(id, 1, jpg)).retakesLeft, 0);
+  await assert.rejects(booth.capture(id, 2, jpg), reason('no retakes left'));
+  const back = booth.useOld(id, 0);
+  assert.equal(back.slots[0].url, v.slots[0].oldUrl);
+  assert.throws(() => booth.retakeAll(id), reason('no retakes left'));
+  const id2 = await shoot(booth, booth.newCode({ prints: 1 }).code, 6);
+  const all = booth.retakeAll(id2);
+  assert.ok(all.slots.every((x) => x === null));
+  assert.equal(all.retakesLeft, 0);
+});
+
 test('only this session can be chosen from, and new photos give fresh retakes', async () => {
   const { booth } = make();
   const a = await shoot(booth, booth.newCode({ prints: 2 }).code, 1);

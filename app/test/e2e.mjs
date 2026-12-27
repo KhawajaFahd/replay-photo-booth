@@ -59,7 +59,12 @@ try {
   assert.deepEqual(b.slice(0, 3), ['●', '●', '●'], 'numbers hidden after a moment');
   await snap(kiosk, '02b-code-dots');
   for (const d of code.slice(3)) await kiosk.locator('.keys button', { hasText: d }).click();
-  await kiosk.getByText('Seconds before each photo').waitFor(); // no layout choice: straight to the timer
+  await kiosk.getByText('Pick your print').waitFor();
+  assert.equal(await kiosk.locator('.card').count(), 3, 'three layouts offered');
+  await kiosk.locator('.card').first().click(); // 1 photo
+  await kiosk.waitForTimeout(500);
+  await snap(kiosk, '02c-layouts');
+  await click(kiosk, 'Next');
   await click(kiosk, '5 s');
   await kiosk.waitForTimeout(300);
   await snap(kiosk, '03-timer');
@@ -115,6 +120,34 @@ try {
   await snap(kiosk, '16-done');
   await click(kiosk, 'Finish');
 
+  // 6 photos: the swap and retake screen.
+  const six = await makeCode(1);
+  await kiosk.locator('.welcome').click();
+  for (const d of six) await kiosk.locator('.keys button', { hasText: d }).click();
+  await kiosk.locator('.card').nth(2).click();
+  await click(kiosk, 'Next');
+  await click(kiosk, '5 s');
+  await click(kiosk, 'Next');
+  await kiosk.waitForTimeout(800);
+  await snap(kiosk, '16b-six-ready');
+  await click(kiosk, 'Start');
+  await kiosk.getByText('Tap a photo to retake or move it').waitFor({ timeout: 90_000 });
+  await snap(kiosk, '16c-six-arrange');
+  await click(kiosk, 'Photo 1');
+  await kiosk.getByRole('button', { name: /^Retake \(2 left\)/ }).waitFor();
+  await snap(kiosk, '16d-six-picked');
+  await click(kiosk, /^Retake \(2 left\)/);
+  await kiosk.getByText('Tap a photo to retake or move it').waitFor({ timeout: 60_000 });
+  await click(kiosk, 'Photo 1');
+  await kiosk.getByRole('button', { name: 'Retaken' }).waitFor();
+  await kiosk.getByRole('button', { name: 'Use old one' }).waitFor();
+  await snap(kiosk, '16e-six-retaken');
+  await click(kiosk, 'Photo 2'); // swap 1 and 2
+  await click(kiosk, /^Print$/);
+  await kiosk.locator('.overlay').getByRole('button', { name: /^Print$/ }).click();
+  await kiosk.getByText('Your print is coming out').waitFor();
+  await click(kiosk, 'Finish');
+
   // Camera hang: retries once, then asks for staff and keeps the code usable.
   await click(phone, 'Settings');
   await click(phone, 'hang');
@@ -123,6 +156,8 @@ try {
   const second = await makeCode(1);
   await kiosk.locator('.welcome').click();
   for (const d of second) await kiosk.locator('.keys button', { hasText: d }).click();
+  await kiosk.locator('.card').first().click();
+  await click(kiosk, 'Next');
   await click(kiosk, '5 s');
   await click(kiosk, 'Next');
   await kiosk.waitForTimeout(800);
@@ -170,6 +205,8 @@ try {
     const third = await makeCode(1);
     await kiosk.locator('.welcome').click();
     for (const d of third) await kiosk.locator('.keys button', { hasText: d }).click();
+    await kiosk.locator('.card').first().click();
+    await click(kiosk, 'Next');
     await click(kiosk, '5 s');
     await click(kiosk, 'Next');
     await kiosk.locator('img.live').waitFor();

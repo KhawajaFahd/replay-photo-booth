@@ -187,7 +187,8 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
     const { s, c } = session(id);
     if (!(slot >= 0 && slot < shots(s.layout))) throw new BoothError('bad slot');
     const before = all('SELECT * FROM shots WHERE session_id=? AND round=? AND slot=?', s.id, s.round, slot);
-    if (before.length && s.retakes >= 2) throw new BoothError('no retakes left', 403);
+    // 1 photo: two retakes, any of the three can go on the print. 3 or 6 photos: each photo can be retaken once, two in all.
+    if (before.length && (s.retakes >= 2 || (shots(s.layout) > 1 && before.length > 1))) throw new BoothError('no retakes left', 403);
     if (cameraMode() === 'digicam') {
       if (!nikonConnected) throw new BoothError('camera', 503);
       jpeg = await nikon.capture();
@@ -215,6 +216,24 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
     if (!row) throw new BoothError('no such photo', 404);
     run('UPDATE shots SET chosen=0 WHERE session_id=? AND round=? AND slot=?', s.id, s.round, row.slot);
     run('UPDATE shots SET chosen=1 WHERE id=?', row.id);
+    return view(id);
+  }
+
+  // 3 or 6 photos: swap a retaken photo back to the one before it.
+  function useOld(id, slot) {
+    const { s } = session(id);
+    const rows = all('SELECT id, chosen FROM shots WHERE session_id=? AND round=? AND slot=?', s.id, s.round, slot);
+    if (rows.length < 2) throw new BoothError('no old photo');
+    for (const r of rows) run('UPDATE shots SET chosen=? WHERE id=?', r.chosen ? 0 : 1, r.id);
+    return view(id);
+  }
+
+  // 3 or 6 photos: retake every photo with the same layout and timer. Uses up the session's retakes.
+  function retakeAll(id) {
+    const { s } = session(id);
+    if (!s.layout) throw new BoothError('no layout');
+    if (s.retakes >= 2) throw new BoothError('no retakes left', 403);
+    run('UPDATE sessions SET round=round+1, slot_order=NULL, retakes=2 WHERE id=?', s.id);
     return view(id);
   }
 
@@ -349,6 +368,6 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
     await watchCamera();
   }
 
-  return { lockSwipes, newBatch, cancelUnsold, config, configure, testPrint, preview, stopPreview, restartCamera, startCamera, watchCamera, setPin, photos, firstPin, health, enter, view, update, capture, choose, newPhotos, print, checkPin, adminState, newCode,
+  return { lockSwipes, newBatch, cancelUnsold, config, configure, testPrint, preview, stopPreview, restartCamera, startCamera, watchCamera, setPin, photos, firstPin, health, enter, view, update, capture, choose, useOld, retakeAll, newPhotos, print, checkPin, adminState, newCode,
     addPrint, cancelCode, cancelJob, printAgain, settings, simulate, purge, close: () => db.close() };
 }
