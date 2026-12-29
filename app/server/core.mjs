@@ -249,11 +249,15 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
       else if (run("UPDATE jobs SET status='done' WHERE id=? AND status='sent'", jobId).changes) setSetting('paper', paper() - 1);
     } catch { /* database closed */ }
   };
+  const attempts = new Map();
   function send(jobId) {
     const job = get('SELECT * FROM jobs WHERE id=?', jobId);
     if (printerMode() === 'windows') {
       run("UPDATE jobs SET status='sent', error=NULL WHERE id=?", jobId);
-      printer.print(join(outbox, job.file), printerName(), `booth-${job.key}`, sheetSize()).then((report) => { console.error('Print:', report); finish(jobId); }, (e) => { console.error('Print failed:', e.message); finish(jobId, e.message); });
+      // Only the latest attempt may finish the job: an old, hung attempt that gives up later is ignored.
+      const attempt = (attempts.get(jobId) ?? 0) + 1; attempts.set(jobId, attempt);
+      const latest = () => attempts.get(jobId) === attempt;
+      printer.print(join(outbox, job.file), printerName(), `booth-${job.key}`, sheetSize()).then((report) => { console.error('Print:', report); if (latest()) finish(jobId); }, (e) => { console.error('Print failed:', e.message); if (latest()) finish(jobId, e.message); });
       return;
     }
     const fail = { offline: 'Printer is off or not on Wi-Fi', nopaper: 'Printer is out of paper' }[sim.printer] ?? (paper() <= 0 ? 'Paper is finished' : null);
@@ -310,17 +314,28 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
   const cancelJob = (id) => run("UPDATE jobs SET status='cancelled' WHERE id=? AND status IN ('failed','unknown')", id);
   // Help menu (no PIN): cancel prints that failed or have hung for 2 minutes, and take them off the Windows queue.
   // A cancelled print goes back on the guest's code.
+  const stuckJobs = () => all("SELECT id, key FROM jobs WHERE status IN ('failed','unknown') OR (status='sent' AND created_at<?)", now() - 2 * MIN);
+  async function clearQueue(stuck) {
+    if (printerMode() !== 'windows') return 0;
+    try { return (await printer.clear?.(printerName(), stuck.map((j) => `booth-${j.key}`)) ?? '').split(/\r?\n/).filter(Boolean).length; }
+    catch (e) { console.error('Could not clear the print queue:', e.message); return 0; }
+  }
   async function cancelStuckPrints() {
-    const stuck = all("SELECT id, key FROM jobs WHERE status IN ('failed','unknown') OR (status='sent' AND created_at<?)", now() - 2 * MIN);
+    const stuck = stuckJobs();
     for (const j of stuck) run("UPDATE jobs SET status='cancelled' WHERE id=?", j.id);
-    let removed = '';
-    if (printerMode() === 'windows') {
-      try { removed = await printer.clear?.(printerName(), stuck.map((j) => `booth-${j.key}`)) ?? ''; }
-      catch (e) { console.error('Could not clear the print queue:', e.message); }
-    }
-    const fromQueue = removed.split(/\r?\n/).filter(Boolean).length;
+    const fromQueue = await clearQueue(stuck);
     console.error(`Help menu: cancelled ${stuck.length} stuck print(s), removed ${fromQueue} from the Windows queue`);
     return { cancelled: stuck.length, fromQueue };
+  }
+  // Help menu: take the stuck print off the queue and send the same picture again. Uses no extra print.
+  async function reprintStuck() {
+    const stuck = stuckJobs();
+    for (const j of stuck) run("UPDATE jobs SET status='failed' WHERE id=?", j.id); // a hung print cannot finish later and count twice
+    await clearQueue(stuck);
+    if (paper() <= 0) return { reprinted: 0, reason: 'paper' };
+    for (const j of stuck) send(j.id);
+    console.error(`Help menu: printing ${stuck.length} stuck print(s) again`);
+    return { reprinted: stuck.length };
   }
   function printAgain(id) {
     if (get("SELECT id FROM jobs WHERE id=? AND status IN ('failed','unknown')", id)) send(id);
@@ -386,5 +401,5 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
   }
 
   return { lockSwipes, newBatch, cancelUnsold, config, configure, testPrint, preview, stopPreview, restartCamera, startCamera, watchCamera, setPin, photos, firstPin, health, enter, view, update, capture, choose, useOld, retakeAll, newPhotos, print, checkPin, adminState, newCode,
-    addPrint, cancelCode, cancelJob, cancelStuckPrints, printAgain, settings, simulate, purge, close: () => db.close() };
+    addPrint, cancelCode, cancelJob, cancelStuckPrints, reprintStuck, printAgain, settings, simulate, purge, close: () => db.close() };
 }

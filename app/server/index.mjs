@@ -62,6 +62,7 @@ const server = createServer(async (req, res) => {
       if (p === '/api/kiosk/preview-stop' && post) { await booth.stopPreview(); return reply(res, 200); }
       // Help menu: anyone at the booth, no PIN. Only these two actions.
       if (post && p === '/api/kiosk/help/cancel-print') return reply(res, 200, await booth.cancelStuckPrints());
+      if (post && p === '/api/kiosk/help/print-again') return reply(res, 200, await booth.reprintStuck());
       if (post && p === '/api/kiosk/help/restart-camera') {
         console.error('Help menu: restart camera');
         await booth.restartCamera();

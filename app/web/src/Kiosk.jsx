@@ -106,6 +106,10 @@ function Help({ onClose }) {
       if (what === 'print') {
         const r = await api('kiosk/help/cancel-print', {});
         setMessage(r.cancelled || r.fromQueue ? 'Stuck print cancelled. The guest gets that print back on their code.' : 'No stuck print found.');
+      } else if (what === 'again') {
+        const r = await api('kiosk/help/print-again', {});
+        setMessage(r.reason === 'paper' ? 'Paper is finished. Add paper first, then press Print again.'
+          : r.reprinted ? 'Printing the same picture again. Make sure the tray is pulled out.' : 'No stuck print found.');
       } else {
         const r = await api('kiosk/help/restart-camera', {});
         setMessage(r.camera === 'ok' ? 'Camera restarted and ready.' : 'Camera software restarted, but the camera is not answering. Check the cable and that the camera is on.');
@@ -117,7 +121,8 @@ function Help({ onClose }) {
     <div className="overlay help">
       <div className="panel">
         <h1>Booth help</h1>
-        <Btn kind="dark" icon={busy === 'print' ? LoaderCircle : Printer} disabled={!!busy} onClick={() => run('print')}>Cancel stuck print</Btn>
+        <Btn kind="dark" icon={busy === 'again' ? LoaderCircle : Printer} disabled={!!busy} onClick={() => run('again')}>Print again</Btn>
+        <Btn kind="dark" icon={busy === 'print' ? LoaderCircle : X} disabled={!!busy} onClick={() => run('print')}>Cancel stuck print</Btn>
         <Btn kind="dark" icon={busy === 'camera' ? LoaderCircle : RefreshCw} disabled={!!busy} onClick={() => run('camera')}>{busy === 'camera' ? 'Restarting camera...' : 'Restart camera'}</Btn>
         {message && <p role="status">{message}</p>}
         <Btn kind="quiet" icon={X} disabled={!!busy} onClick={onClose}>Close</Btn>

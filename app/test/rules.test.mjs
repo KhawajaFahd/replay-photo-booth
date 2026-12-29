@@ -120,6 +120,20 @@ test('help menu cancels stuck prints without a PIN; a print still going is left 
   assert.equal((await booth.cancelStuckPrints()).cancelled, 0);
 });
 
+test('help menu prints a stuck print again without using another print', async () => {
+  const { booth } = make();
+  const id = await shoot(booth, booth.newCode({ prints: 1 }).code);
+  booth.simulate({ printer: 'offline' });
+  booth.print(id, 'k1', jpg);
+  assert.equal(booth.health().printer, 'blocked');
+  booth.simulate({ printer: 'ok' });
+  assert.equal((await booth.reprintStuck()).reprinted, 1);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(booth.health().printer, 'ok');
+  assert.equal(booth.view(id).printsLeft, 0); // the same print, not a new one
+  assert.equal((await booth.reprintStuck()).reprinted, 0);
+});
+
 test('camera hang times out without using anything, then resumes', async () => {
   const { booth } = make();
   const c = booth.newCode({ prints: 1 });

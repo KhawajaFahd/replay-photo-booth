@@ -169,6 +169,8 @@ try {
   for (let i = 0; i < 5; i++) await kiosk.getByRole('button', { name: 'Booth help' }).click({ force: true });
   await kiosk.getByText('Booth help').waitFor();
   await snap(kiosk, '17b-help-menu');
+  await click(kiosk, 'Print again');
+  await kiosk.getByRole('status').waitFor();
   await click(kiosk, 'Cancel stuck print');
   await kiosk.getByRole('status').waitFor();
   await click(kiosk, 'Restart camera');
