@@ -126,6 +126,33 @@ function Help({ onClose }) {
   );
 }
 
+// While the printer works, the picture appears on screen from top to bottom, like it is being printed.
+const PRINT_SECONDS = 45;
+function PrintOut({ image, tall, onFinish, onProblem }) {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setReady(true), PRINT_SECONDS * 1000);
+    // Watch the printer meanwhile, so a jam or empty tray shows at once.
+    const check = setInterval(() => api('kiosk/health').then((h) => { if (h.printer !== 'ok') onProblem(); }).catch(() => {}), 5000);
+    return () => { clearTimeout(t); clearInterval(check); };
+  }, [onProblem]);
+  useEffect(() => { if (!ready) return; const t = setTimeout(onFinish, 20e3); return () => clearTimeout(t); }, [ready, onFinish]);
+  return (
+    <div className={`screen printout ${ready ? 'ready' : ''}`}>
+      <div className="tray"><Printer size={44} /><h1>Please make sure the printer tray is pulled out</h1></div>
+      <div className="paper" style={{ '--secs': `${PRINT_SECONDS}s` }}>
+        <img src={image} alt="Your print" />
+        <div className="head" />
+      </div>
+      <aside>
+        {ready ? <><CircleCheck size={72} /><h2>Your print is ready</h2><p>Take it from the printer tray.</p></>
+          : <><h2>Your print is coming out</h2><p>About {PRINT_SECONDS} seconds. Leave the paper until it stops.</p></>}
+        <Btn kind={ready ? 'primary' : 'secondary'} icon={LogOut} onClick={onFinish}>Finish</Btn>
+      </aside>
+    </div>
+  );
+}
+
 // The timer never goes below 8 seconds.
 const MIN_SECONDS = 8;
 
@@ -194,6 +221,7 @@ export default function Kiosk() {
   const [liveReady, setLiveReady] = useState(false);
   const [staff, setStaff] = useState(false);
   const [help, setHelp] = useState(false);
+  const [printImage, setPrintImage] = useState(null);
   const helpTaps = useRef([]);
   const hold = useRef(null);
   const taps = useRef([]);
@@ -251,7 +279,7 @@ export default function Kiosk() {
     return () => { clearTimeout(t); removeEventListener('pointerdown', reset); };
   }, [screen, idleMs, still]);
   useEffect(() => { if (!still) return; const t = setTimeout(home, 15e3); return () => clearTimeout(t); }, [still, home]);
-  useEffect(() => { if (screen !== 'done') return; const t = setTimeout(home, 20e3); return () => clearTimeout(t); }, [screen, home]);
+  const printerProblem = useCallback(() => setProblem('printer'), []);
 
   function fail(e) {
     if (e.reason === 'cancelled') return home();
@@ -345,11 +373,12 @@ export default function Kiosk() {
     setScreen('printing');
     try {
       await drawSheet(sheet.current, s.layout, printPhotos, footer, { size, mono });
+      const shown = await toJpeg(sheet.current); // as the guest saw it, before the printer's colour tweaks
       const jpeg = await toJpeg(adjusted(sheet.current, adjust));
       let next = s;
       for (let i = 0; i < n; i++) next = await api(`kiosk/session/${s.id}/print?key=${crypto.randomUUID()}`, jpeg);
       setS(next);
-      await wait(1500);
+      setPrintImage((old) => { if (old) URL.revokeObjectURL(old); return URL.createObjectURL(shown); });
       const h = await api('kiosk/health');
       if (h.printer !== 'ok') { setProblem('printer'); setScreen('arrange'); } else setScreen('done');
     } catch (e) { setScreen('arrange'); fail(e); }
@@ -527,16 +556,7 @@ export default function Kiosk() {
 
         {screen === 'printing' && <div className="screen center"><LoaderCircle size={140} className="spin" /><h1>Sending your print...</h1></div>}
 
-        {screen === 'done' && s && (
-          <div className="screen center">
-            <div className="panel">
-              <CircleCheck size={140} />
-              <h1>Your print is coming out</h1>
-              <p>Please wait about a minute. The printer takes 30 to 60 seconds to print your picture.</p>
-              <Btn kind="dark" icon={LogOut} onClick={home}>Finish</Btn>
-            </div>
-          </div>
-        )}
+        {screen === 'done' && s && printImage && <PrintOut image={printImage} tall={tall} onFinish={home} onProblem={printerProblem} />}
 
         {/* staff menu: hold the top-right corner for 3 seconds, or tap it 5 times */}
         {!['shoot', 'printing'].includes(screen) && !staff && (
