@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, BellRing, Camera, CameraOff, Check, ChevronDown, Contrast, ChevronUp, CircleAlert, CircleCheck, Delete, Hand, Images, LoaderCircle, LogOut, Minus, Plus, Printer, RotateCcw, Sun, Ticket, Timer, TriangleAlert, Undo2, X } from 'lucide-react';
+import { ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, BellRing, Camera, CameraOff, Check, ChevronDown, Contrast, ChevronUp, CircleAlert, CircleCheck, Delete, Hand, Images, LoaderCircle, LogOut, Minus, Plus, Printer, RefreshCw, RotateCcw, Sun, Ticket, Timer, TriangleAlert, Undo2, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api.js';
 import logo from './logo.png';
@@ -95,6 +95,37 @@ function Code({ onDone, onBack }) {
   );
 }
 
+// Help menu for anyone working the booth: no PIN, just these two fixes.
+function Help({ onClose }) {
+  const [busy, setBusy] = useState('');
+  const [message, setMessage] = useState('');
+  useEffect(() => { const t = setTimeout(onClose, 60_000); return () => clearTimeout(t); }, [message, onClose]);
+  async function run(what) {
+    setBusy(what); setMessage('');
+    try {
+      if (what === 'print') {
+        const r = await api('kiosk/help/cancel-print', {});
+        setMessage(r.cancelled || r.fromQueue ? 'Stuck print cancelled. The guest gets that print back on their code.' : 'No stuck print found.');
+      } else {
+        const r = await api('kiosk/help/restart-camera', {});
+        setMessage(r.camera === 'ok' ? 'Camera restarted and ready.' : 'Camera software restarted, but the camera is not answering. Check the cable and that the camera is on.');
+      }
+    } catch { setMessage('That did not work. Try again, or call the owner.'); }
+    setBusy('');
+  }
+  return (
+    <div className="overlay help">
+      <div className="panel">
+        <h1>Booth help</h1>
+        <Btn kind="dark" icon={busy === 'print' ? LoaderCircle : Printer} disabled={!!busy} onClick={() => run('print')}>Cancel stuck print</Btn>
+        <Btn kind="dark" icon={busy === 'camera' ? LoaderCircle : RefreshCw} disabled={!!busy} onClick={() => run('camera')}>{busy === 'camera' ? 'Restarting camera...' : 'Restart camera'}</Btn>
+        {message && <p role="status">{message}</p>}
+        <Btn kind="quiet" icon={X} disabled={!!busy} onClick={onClose}>Close</Btn>
+      </div>
+    </div>
+  );
+}
+
 // The timer never goes below 8 seconds.
 const MIN_SECONDS = 8;
 
@@ -162,6 +193,8 @@ export default function Kiosk() {
   const [mode, setMode] = useState('sim');
   const [liveReady, setLiveReady] = useState(false);
   const [staff, setStaff] = useState(false);
+  const [help, setHelp] = useState(false);
+  const helpTaps = useRef([]);
   const hold = useRef(null);
   const taps = useRef([]);
   const run = useRef(0); // bumping this cancels a countdown in progress
@@ -511,6 +544,16 @@ export default function Kiosk() {
             onPointerDown={cornerDown} onPointerUp={() => clearTimeout(hold.current)} />
         )}
         {staff && <Staff onClose={() => { setStaff(false); home(); }} />}
+
+        {/* help menu: tap the top-left corner (just under Back) 5 times quickly; no PIN */}
+        {screen !== 'shoot' && !staff && !help && (
+          <button className="corner left" aria-label="Booth help" onContextMenu={(e) => e.preventDefault()} onPointerDown={() => {
+            const t = Date.now();
+            helpTaps.current = [...helpTaps.current.filter((x) => t - x < 3000), t];
+            if (helpTaps.current.length >= 5) { helpTaps.current = []; setHelp(true); }
+          }} />
+        )}
+        {help && <Help onClose={() => { setHelp(false); setProblem(null); }} />}
 
         {/* canvas used to build the file sent to the printer */}
         <canvas ref={sheet} hidden />

@@ -151,6 +151,11 @@ body:has(.admin) { background: var(--cream); }
 .preview img.live { transform: scaleX(-1); }
 .reconnect { position: absolute; inset: 0; display: grid; place-items: center; background: #000a; font-size: 40px; }
 .corner { position: absolute; top: 0; right: 0; width: 120px; height: 120px; z-index: 4; touch-action: none; }
+/* Help corner: left edge just under the Back button, above any problem message. */
+.corner.left { right: auto; left: 0; top: 120px; width: 130px; height: 150px; z-index: 6; }
+.overlay.help { z-index: 7; }
+.overlay.help .panel { min-width: 640px; }
+.overlay.help .panel .btn { width: 100%; }
 .staff { position: absolute; inset: -200px; padding: 224px 248px; background: var(--cream); color: var(--burg); z-index: 6; overflow-y: auto; font-size: 24px; }
 .staff h2 { margin-bottom: 20px; }
 .staff .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }

@@ -308,6 +308,20 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
   const addPrint = (id) => run('UPDATE codes SET prints_allowed=prints_allowed+1, reopened_until=? WHERE id=? AND cancelled_at IS NULL', now() + WEEK, id);
   const cancelCode = (id) => run('UPDATE codes SET cancelled_at=? WHERE id=?', now(), id);
   const cancelJob = (id) => run("UPDATE jobs SET status='cancelled' WHERE id=? AND status IN ('failed','unknown')", id);
+  // Help menu (no PIN): cancel prints that failed or have hung for 2 minutes, and take them off the Windows queue.
+  // A cancelled print goes back on the guest's code.
+  async function cancelStuckPrints() {
+    const stuck = all("SELECT id, key FROM jobs WHERE status IN ('failed','unknown') OR (status='sent' AND created_at<?)", now() - 2 * MIN);
+    for (const j of stuck) run("UPDATE jobs SET status='cancelled' WHERE id=?", j.id);
+    let removed = '';
+    if (printerMode() === 'windows') {
+      try { removed = await printer.clear?.(printerName(), stuck.map((j) => `booth-${j.key}`)) ?? ''; }
+      catch (e) { console.error('Could not clear the print queue:', e.message); }
+    }
+    const fromQueue = removed.split(/\r?\n/).filter(Boolean).length;
+    console.error(`Help menu: cancelled ${stuck.length} stuck print(s), removed ${fromQueue} from the Windows queue`);
+    return { cancelled: stuck.length, fromQueue };
+  }
   function printAgain(id) {
     if (get("SELECT id FROM jobs WHERE id=? AND status IN ('failed','unknown')", id)) send(id);
   }
@@ -362,12 +376,15 @@ export function createBooth({ dataDir, now = () => Date.now(), printDelayMs = 30
   }
   async function preview() { return cameraMode() === 'digicam' ? nikon.preview() : null; }
   async function stopPreview() { if (cameraMode() === 'digicam') await nikon.stopPreview(); }
-  async function restartCamera() { await nikon.restart(); await watchCamera(); }
+  async function restartCamera() {
+    if (cameraMode() !== 'digicam') return; // the webcam needs no restart
+    await nikon.restart(); await watchCamera();
+  }
   async function startCamera() {
     if (cameraMode() === 'digicam' && !(await nikon.running())) nikon.launch();
     await watchCamera();
   }
 
   return { lockSwipes, newBatch, cancelUnsold, config, configure, testPrint, preview, stopPreview, restartCamera, startCamera, watchCamera, setPin, photos, firstPin, health, enter, view, update, capture, choose, useOld, retakeAll, newPhotos, print, checkPin, adminState, newCode,
-    addPrint, cancelCode, cancelJob, printAgain, settings, simulate, purge, close: () => db.close() };
+    addPrint, cancelCode, cancelJob, cancelStuckPrints, printAgain, settings, simulate, purge, close: () => db.close() };
 }

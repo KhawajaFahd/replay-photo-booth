@@ -60,6 +60,13 @@ const server = createServer(async (req, res) => {
         return res.end(frame);
       }
       if (p === '/api/kiosk/preview-stop' && post) { await booth.stopPreview(); return reply(res, 200); }
+      // Help menu: anyone at the booth, no PIN. Only these two actions.
+      if (post && p === '/api/kiosk/help/cancel-print') return reply(res, 200, await booth.cancelStuckPrints());
+      if (post && p === '/api/kiosk/help/restart-camera') {
+        console.error('Help menu: restart camera');
+        await booth.restartCamera();
+        return reply(res, 200, { camera: booth.health().camera });
+      }
       const staff = post && p.match(/^\/api\/kiosk\/staff\/([\w-]+)$/)?.[1];
       if (staff) {
         requirePin(req.headers['x-pin']);

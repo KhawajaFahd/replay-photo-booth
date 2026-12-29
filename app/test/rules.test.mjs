@@ -105,6 +105,21 @@ test('failed print blocks the booth; cancel returns the print', async () => {
   assert.equal(booth.view(id).printsLeft, 1);
 });
 
+test('help menu cancels stuck prints without a PIN; a print still going is left alone', async () => {
+  const { booth, clock } = make();
+  const id = await shoot(booth, booth.newCode({ prints: 1 }).code);
+  booth.simulate({ printer: 'nopaper' });
+  booth.print(id, 'k1', jpg);
+  assert.equal(booth.health().printer, 'blocked');
+  booth.simulate({ printer: 'ok' });
+  assert.deepEqual(await booth.cancelStuckPrints(), { cancelled: 1, fromQueue: 0 });
+  assert.equal(booth.health().printer, 'ok');
+  assert.equal(booth.view(id).printsLeft, 1); // the guest gets the print back
+  assert.equal((await booth.cancelStuckPrints()).cancelled, 0);
+  clock.t += 10 * MIN; // nothing else to cancel later either
+  assert.equal((await booth.cancelStuckPrints()).cancelled, 0);
+});
+
 test('camera hang times out without using anything, then resumes', async () => {
   const { booth } = make();
   const c = booth.newCode({ prints: 1 });

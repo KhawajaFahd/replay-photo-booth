@@ -158,6 +158,13 @@ const ps = (args, timeout) => new Promise((resolve, reject) => {
 });
 
 export const windowsPrinter = {
+  // Removes the booth's own jobs (named booth-...) from the Windows queue: the ones named, and any stuck in an error.
+  clear: (printer, names) => {
+    if (process.platform !== 'win32' || !printer) return Promise.resolve('');
+    const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
+    const list = names.length ? names.map(q).join(',') : "''";
+    return ps(['-Command', `$n = @(${list}); Get-PrintJob -PrinterName ${q(printer)} | Where-Object { $_.DocumentName -like 'booth-*' -and ($n -contains $_.DocumentName -or "$($_.JobStatus)" -match 'Error|Retained|Paused|Blocked|Deleting|Offline') } | ForEach-Object { Remove-PrintJob -InputObject $_ -ErrorAction SilentlyContinue; $_.DocumentName }`], 30_000);
+  },
   list: async () => (process.platform !== 'win32' ? [] : (await ps(['-Command', 'Get-Printer | Select-Object -ExpandProperty Name'], 20_000)).split(/\r?\n/).filter(Boolean)),
   print: (image, printer, jobName, size) => {
     const [w, h] = { '4x6': [400, 600], '5x7': [500, 700] }[size] ?? [550, 800]; // hundredths of an inch

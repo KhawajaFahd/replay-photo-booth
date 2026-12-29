@@ -165,8 +165,20 @@ try {
   await kiosk.getByText('Camera problem').waitFor({ timeout: 45_000 });
   await snap(kiosk, '17-camera-hang');
 
+  // Help menu: 5 taps on the top-left corner, no PIN.
+  for (let i = 0; i < 5; i++) await kiosk.getByRole('button', { name: 'Booth help' }).click({ force: true });
+  await kiosk.getByText('Booth help').waitFor();
+  await snap(kiosk, '17b-help-menu');
+  await click(kiosk, 'Cancel stuck print');
+  await kiosk.getByRole('status').waitFor();
+  await click(kiosk, 'Restart camera');
+  await kiosk.getByText(/Camera restarted|not answering/).waitFor();
+  await snap(kiosk, '17c-help-done');
+  await click(kiosk, 'Close');
+  if (await kiosk.getByText('Booth help').count()) throw new Error('help menu did not close');
+  await click(kiosk, 'OK').catch(() => {});
+
   // Staff menu: hold the corner, enter the PIN, test print.
-  await click(kiosk, 'OK');
   await kiosk.reload();
   const openStaff = async () => {
     await kiosk.getByRole('button', { name: 'Staff menu' }).hover();
