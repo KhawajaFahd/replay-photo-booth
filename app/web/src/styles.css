@@ -211,3 +211,4 @@ body:has(.admin) { background: var(--cream); }
 .tall .printout .paper { height: 900px; }
 .tall .printout aside { grid-row: 3; }
 .tall .printout aside { align-items: center; text-align: center; }
+.printout aside .goback { font-size: 26px; color: var(--amber); opacity: 1; }

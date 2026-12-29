@@ -141,7 +141,14 @@ function PrintOut({ image, tall, onFinish, onProblem }) {
     const check = setInterval(() => api('kiosk/health').then((h) => { if (h.printer !== 'ok') onProblem(); }).catch(() => {}), 5000);
     return () => { clearTimeout(t); clearInterval(check); };
   }, [onProblem]);
-  useEffect(() => { if (!ready) return; const t = setTimeout(onFinish, 20e3); return () => clearTimeout(t); }, [ready, onFinish]);
+  // Once printed, back to the start page after 10 seconds if nobody taps Finish.
+  const [left, setLeft] = useState(10);
+  useEffect(() => {
+    if (!ready) return;
+    const t = setInterval(() => setLeft((n) => n - 1), 1000);
+    return () => clearInterval(t);
+  }, [ready]);
+  useEffect(() => { if (ready && left <= 0) onFinish(); }, [ready, left, onFinish]);
   return (
     <div className={`screen printout ${ready ? 'ready' : ''}`}>
       <div className="tray"><Printer size={44} /><h1>Please make sure the printer tray is pulled out</h1></div>
@@ -150,7 +157,7 @@ function PrintOut({ image, tall, onFinish, onProblem }) {
         <div className="head" />
       </div>
       <aside>
-        {ready ? <><CircleCheck size={72} /><h2>Your print is ready</h2><p>Take it from the printer tray.</p></>
+        {ready ? <><CircleCheck size={72} /><h2>Your print is ready</h2><p>Take it from the printer tray.</p><p className="goback">Back to the start in {Math.max(0, left)} s</p></>
           : <><h2>Your print is coming out</h2><p>About {PRINT_SECONDS} seconds. Leave the paper until it stops.</p></>}
         <Btn kind={ready ? 'primary' : 'secondary'} icon={LogOut} onClick={onFinish}>Finish</Btn>
       </aside>

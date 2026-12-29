@@ -118,7 +118,13 @@ try {
   await kiosk.locator('.overlay').getByRole('button', { name: /^Print$/ }).click();
   await kiosk.getByText('Your print is coming out').waitFor();
   await snap(kiosk, '16-done');
-  await click(kiosk, 'Finish');
+  // Nobody taps Finish: back to the start page 10 seconds after the print is ready.
+  await kiosk.getByText('Back to the start in').waitFor({ timeout: 60_000 });
+  await snap(kiosk, '16a-ready');
+  const readyAt = Date.now();
+  await kiosk.locator('.welcome').waitFor({ timeout: 15_000 });
+  const waited = (Date.now() - readyAt) / 1000;
+  if (waited < 8 || waited > 13) throw new Error(`went back after ${waited} s, not 10`);
 
   // 6 photos: the swap and retake screen.
   const six = await makeCode(1);
